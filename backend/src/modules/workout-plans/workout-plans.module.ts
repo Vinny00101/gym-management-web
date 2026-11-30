@@ -4,7 +4,7 @@ import { WorkoutPlanController } from './workout-plans.controller.js';
 import { WorkoutPlanService } from './workout-plans.service.js';
 import { MemberWorkoutPlanController } from './member-workout-plan.controller.js';
 
-/** RF08–RF12: criação e consulta do plano de treino do membro. */
+/** RF08–RF12 e RF18: criação, consulta e histórico do plano de treino do membro. */
 @Module({
   imports: [IdentityModule],
   controllers: [WorkoutPlanController, MemberWorkoutPlanController],

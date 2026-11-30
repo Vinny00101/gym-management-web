@@ -15,6 +15,8 @@ import type {
 } from './dto/frequency-response.dto.js';
 import type { InactiveMembersResponseDto } from './dto/inactive-members-response.dto.js';
 import type { ListInactiveMembersQueryDto } from './dto/list-inactive-members-query.dto.js';
+import type { PeakHoursQueryDto } from './dto/peak-hours-query.dto.js';
+import type { PeakHoursResponseDto } from './dto/peak-hours-response.dto.js';
 
 /** Intervalo padrão do relatório: últimos 30 dias locais, incluindo hoje. */
 const DEFAULT_RANGE_DAYS = 30;
@@ -63,6 +65,37 @@ export class ReportsService {
     );
 
     return { daily, monthly };
+  }
+
+  /**
+   * RF17: check-ins por faixa de uma hora no dia local.
+   *
+   * O `groupBy` por `localHour` acontece no banco, restrito ao dia. Nenhum
+   * check-in individual é carregado ou serializado: o service apenas monta os
+   * 24 buckets (0–23), preenchendo com zero as horas sem registro.
+   */
+  async peakHours(query: PeakHoursQueryDto): Promise<PeakHoursResponseDto> {
+    const date = query.date
+      ? this.parseQueryDate('date', query.date)
+      : getSaoPauloLocalDate(new Date());
+
+    const grouped = await this.prisma.checkIn.groupBy({
+      by: ['localHour'],
+      where: { localDate: date },
+      _count: { _all: true },
+    });
+
+    const totalsByHour = new Map(
+      grouped.map((group) => [group.localHour, group._count._all]),
+    );
+
+    return {
+      date: formatLocalDate(date),
+      hours: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        total: totalsByHour.get(hour) ?? 0,
+      })),
+    };
   }
 
   /**

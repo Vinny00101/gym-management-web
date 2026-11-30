@@ -6,7 +6,11 @@ import {
 } from '@nestjs/common';
 import { Role, UserStatus } from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../infra/database/prisma.service.js';
-import { CheckInsService, getSaoPauloLocalDate } from './check-ins.service.js';
+import {
+  CheckInsService,
+  getSaoPauloLocalDate,
+  getSaoPauloLocalHour,
+} from './check-ins.service.js';
 
 describe('CheckInsService', () => {
   const memberUser = { id: 7, status: UserStatus.active };
@@ -21,10 +25,15 @@ describe('CheckInsService', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-26T12:34:56.000Z'));
     prisma.user.findFirst.mockResolvedValue(memberUser);
-    prisma.checkIn.create.mockImplementation(async ({ data }) => ({
-      id: 1,
-      ...data,
-    }));
+    prisma.checkIn.create.mockImplementation(async ({ data, select }) => {
+      const record = { id: 1, ...data };
+      if (!select) return record;
+      return Object.fromEntries(
+        Object.entries(select)
+          .filter(([, included]) => included)
+          .map(([key]) => [key, (record as Record<string, unknown>)[key]]),
+      );
+    });
   });
 
   afterEach(() => {
@@ -45,6 +54,19 @@ describe('CheckInsService', () => {
       select: { id: true, status: true },
     });
     expect(prisma.checkIn.create).toHaveBeenCalledOnce();
+  });
+
+  it('grava a hora local de São Paulo junto ao check-in', async () => {
+    await service.checkIn({ id: 7, role: Role.member });
+
+    expect(prisma.checkIn.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          localDate: new Date('2026-11-26T00:00:00.000Z'),
+          localHour: 9,
+        }),
+      }),
+    );
   });
 
   it('permite que um administrador registre check-in para um membro informado', async () => {
@@ -132,5 +154,21 @@ describe('CheckInsService', () => {
     expect(getSaoPauloLocalDate(new Date(instant)).toISOString()).toBe(
       expected,
     );
+  });
+
+  it.each([
+    [
+      'fronteira anterior: 02:30 UTC ainda é 23h em São Paulo',
+      '2026-11-26T02:30:00.000Z',
+      23,
+    ],
+    [
+      'fronteira seguinte: 03:00 UTC vira meia-noite em São Paulo',
+      '2026-11-26T03:00:00.000Z',
+      0,
+    ],
+    ['meio-dia local em São Paulo', '2026-11-26T15:00:00.000Z', 12],
+  ])('%s', (_description, instant, expected) => {
+    expect(getSaoPauloLocalHour(new Date(instant))).toBe(expected);
   });
 });

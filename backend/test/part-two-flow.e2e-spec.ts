@@ -292,6 +292,9 @@ describe('Part 2 complete flow (e2e)', () => {
       ),
       count: vi.fn(async ({ where }: any) => matchingCheckIns(where).length),
     },
+    planChangeEvent: {
+      create: vi.fn(async ({ data }: any) => ({ id: 1, ...data })),
+    },
     $transaction: vi.fn((operation: any) =>
       Array.isArray(operation) ? Promise.all(operation) : operation(prismaMock),
     ),

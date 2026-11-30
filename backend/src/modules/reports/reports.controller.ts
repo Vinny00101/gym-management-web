@@ -15,6 +15,8 @@ import { FrequencyQueryDto } from './dto/frequency-query.dto.js';
 import { FrequencyResponseDto } from './dto/frequency-response.dto.js';
 import { InactiveMembersResponseDto } from './dto/inactive-members-response.dto.js';
 import { ListInactiveMembersQueryDto } from './dto/list-inactive-members-query.dto.js';
+import { PeakHoursQueryDto } from './dto/peak-hours-query.dto.js';
+import { PeakHoursResponseDto } from './dto/peak-hours-response.dto.js';
 import { ReportsService } from './reports.service.js';
 
 @ApiTags('reports')
@@ -58,6 +60,36 @@ export class ReportsController {
   })
   frequency(@Query() query: FrequencyQueryDto) {
     return this.reportsService.frequency(query);
+  }
+
+  @Get('peak-hours')
+  @Roles(Role.admin)
+  @ApiOperation({
+    summary: 'Consultar horários de pico',
+    description:
+      'Acesso: admin. Totais por faixa de uma hora em America/Sao_Paulo, com os 24 buckets do dia.',
+  })
+  @ApiQuery({
+    name: 'date',
+    required: false,
+    type: String,
+    example: '2026-11-30',
+    description:
+      'Dia local (YYYY-MM-DD) em America/Sao_Paulo; sem date, usa o dia atual.',
+  })
+  @ApiOkResponse({
+    description:
+      'Dia consultado e 24 itens de hora/total; horas sem check-in têm total zero.',
+    type: PeakHoursResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400 BAD_REQUEST: data inválida.',
+  })
+  @ApiForbiddenResponse({
+    description: '403 FORBIDDEN: apenas administradores.',
+  })
+  peakHours(@Query() query: PeakHoursQueryDto) {
+    return this.reportsService.peakHours(query);
   }
 
   @Get('inactive-members')
