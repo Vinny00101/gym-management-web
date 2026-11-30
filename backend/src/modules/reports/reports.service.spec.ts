@@ -1,5 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
-import { Role } from '../../generated/prisma/enums.js';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Role, UserStatus } from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../infra/database/prisma.service.js';
 import { ROLES_KEY } from '../../shared/identity/decorators/roles.decorator.js';
 import { ReportsController } from './reports.controller.js';
@@ -8,6 +8,10 @@ import { ReportsService } from './reports.service.js';
 describe('ReportsService', () => {
   const prisma = {
     checkIn: { groupBy: vi.fn() },
+    user: { findMany: vi.fn(), count: vi.fn() },
+    $transaction: vi.fn(async (queries: Promise<unknown>[]) =>
+      Promise.all(queries),
+    ),
   };
   const service = new ReportsService(prisma as unknown as PrismaService);
 
@@ -23,6 +27,8 @@ describe('ReportsService', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-11-30T12:00:00.000Z'));
     prisma.checkIn.groupBy.mockResolvedValue([]);
+    prisma.user.findMany.mockResolvedValue([]);
+    prisma.user.count.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -109,5 +115,123 @@ describe('ReportsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(prisma.checkIn.groupBy).not.toHaveBeenCalled();
+  });
+
+  it('restringe a rota de membros sem frequência a admin e trainer', () => {
+    const handler = Object.getOwnPropertyDescriptor(
+      ReportsController.prototype,
+      'inactiveMembers',
+    )?.value as object;
+
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([
+      Role.admin,
+      Role.trainer,
+    ]);
+  });
+
+  it('admin consulta todos os membros ativos sem check-in nos últimos 30 dias', async () => {
+    await service.inactiveMembers(
+      { id: 1, role: Role.admin },
+      { page: 1, pageSize: 20 },
+    );
+
+    const where = {
+      role: Role.member,
+      status: UserStatus.active,
+      checkIns: {
+        none: { localDate: { gte: new Date('2026-10-31T00:00:00.000Z') } },
+      },
+    };
+    expect(prisma.user.findMany).toHaveBeenCalledWith({
+      where,
+      skip: 0,
+      take: 20,
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        checkIns: {
+          orderBy: { checkedInAt: 'desc' },
+          take: 1,
+          select: { checkedInAt: true },
+        },
+      },
+    });
+    expect(prisma.user.count).toHaveBeenCalledWith({ where });
+  });
+
+  it('trainer aplica o filtro de posse no where do Prisma', async () => {
+    await service.inactiveMembers(
+      { id: 2, role: Role.trainer },
+      { page: 1, pageSize: 20 },
+    );
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ instructorId: 2 }),
+      }),
+    );
+    expect(prisma.user.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ instructorId: 2 }),
+    });
+  });
+
+  it('nega member no service sem consultar o banco', async () => {
+    await expect(
+      service.inactiveMembers(
+        { id: 7, role: Role.member },
+        { page: 1, pageSize: 20 },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('pagina o resultado, devolve o total e mantém último check-in nulo', async () => {
+    const lastCheckIn = new Date('2026-10-01T12:00:00.000Z');
+    prisma.user.findMany.mockResolvedValue([
+      {
+        id: 8,
+        name: 'Ana',
+        email: 'ana@example.com',
+        checkIns: [{ checkedInAt: lastCheckIn }],
+      },
+      {
+        id: 9,
+        name: 'Bia',
+        email: 'bia@example.com',
+        checkIns: [],
+      },
+    ]);
+    prisma.user.count.mockResolvedValue(3);
+
+    const result = await service.inactiveMembers(
+      { id: 1, role: Role.admin },
+      { page: 2, pageSize: 2 },
+    );
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 2, take: 2 }),
+    );
+    expect(result).toEqual({
+      items: [
+        {
+          id: 8,
+          name: 'Ana',
+          email: 'ana@example.com',
+          lastCheckIn,
+        },
+        {
+          id: 9,
+          name: 'Bia',
+          email: 'bia@example.com',
+          lastCheckIn: null,
+        },
+      ],
+      total: 3,
+      page: 2,
+      pageSize: 2,
+    });
   });
 });

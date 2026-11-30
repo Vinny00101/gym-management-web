@@ -8,9 +8,13 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Role } from '../../generated/prisma/enums.js';
+import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
+import { CurrentUser } from '../../shared/identity/decorators/current-user.decorator.js';
 import { Roles } from '../../shared/identity/decorators/roles.decorator.js';
 import { FrequencyQueryDto } from './dto/frequency-query.dto.js';
 import { FrequencyResponseDto } from './dto/frequency-response.dto.js';
+import { InactiveMembersResponseDto } from './dto/inactive-members-response.dto.js';
+import { ListInactiveMembersQueryDto } from './dto/list-inactive-members-query.dto.js';
 import { ReportsService } from './reports.service.js';
 
 @ApiTags('reports')
@@ -54,5 +58,41 @@ export class ReportsController {
   })
   frequency(@Query() query: FrequencyQueryDto) {
     return this.reportsService.frequency(query);
+  }
+
+  @Get('inactive-members')
+  @Roles(Role.admin, Role.trainer)
+  @ApiOperation({
+    summary: 'Listar membros ativos sem frequência recente',
+    description:
+      'Acesso: admin (todos) ou trainer (apenas membros associados). Considera sem frequência quem não tem check-in há mais de 30 dias em America/Sao_Paulo.',
+  })
+  @ApiQuery({
+    name: 'page',
+    required: false,
+    type: Number,
+    example: 1,
+    description: 'Página (padrão 1).',
+  })
+  @ApiQuery({
+    name: 'pageSize',
+    required: false,
+    type: Number,
+    example: 20,
+    description: 'Tamanho da página (padrão 20, máximo 100).',
+  })
+  @ApiOkResponse({
+    description:
+      'Membros ativos sem check-in nos últimos 30 dias, com o último check-in (nulo quando nunca houve).',
+    type: InactiveMembersResponseDto,
+  })
+  @ApiForbiddenResponse({
+    description: '403 FORBIDDEN: apenas admin e trainer.',
+  })
+  inactiveMembers(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListInactiveMembersQueryDto,
+  ) {
+    return this.reportsService.inactiveMembers(user, query);
   }
 }
