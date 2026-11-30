@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
+import { TerminusModule } from '@nestjs/terminus';
 import { HealthController } from './health.controller.js';
-import { ObserveModule } from '../../app/app.observability.js';
 
 @Module({
-  imports: [ObserveModule],
+  imports: [TerminusModule],
   controllers: [HealthController],
 })
 export class HealthModule {}
