@@ -1,0 +1,113 @@
+import { BadRequestException } from '@nestjs/common';
+import { Role } from '../../generated/prisma/enums.js';
+import type { PrismaService } from '../../infra/database/prisma.service.js';
+import { ROLES_KEY } from '../../shared/identity/decorators/roles.decorator.js';
+import { ReportsController } from './reports.controller.js';
+import { ReportsService } from './reports.service.js';
+
+describe('ReportsService', () => {
+  const prisma = {
+    checkIn: { groupBy: vi.fn() },
+  };
+  const service = new ReportsService(prisma as unknown as PrismaService);
+
+  function group(total: number, day: string) {
+    return {
+      localDate: new Date(`${day}T00:00:00.000Z`),
+      _count: { _all: total },
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T12:00:00.000Z'));
+    prisma.checkIn.groupBy.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('restringe a rota de frequência ao administrador', () => {
+    const handler = Object.getOwnPropertyDescriptor(
+      ReportsController.prototype,
+      'frequency',
+    )?.value as object;
+
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([Role.admin]);
+  });
+
+  it('usa os últimos 30 dias locais, incluindo hoje, quando não há filtro', async () => {
+    await service.frequency({});
+
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledWith({
+      by: ['localDate'],
+      where: {
+        localDate: {
+          gte: new Date('2026-11-01T00:00:00.000Z'),
+          lte: new Date('2026-11-30T00:00:00.000Z'),
+        },
+      },
+      _count: { _all: true },
+      orderBy: { localDate: 'asc' },
+    });
+  });
+
+  it('filtra pelo período informado de forma inclusiva', async () => {
+    await service.frequency({ from: '2026-10-31', to: '2026-11-01' });
+
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          localDate: {
+            gte: new Date('2026-10-31T00:00:00.000Z'),
+            lte: new Date('2026-11-01T00:00:00.000Z'),
+          },
+        },
+      }),
+    );
+  });
+
+  it('agrega os totais diários em meses sem consultar check-ins individuais', async () => {
+    prisma.checkIn.groupBy.mockResolvedValue([
+      group(2, '2026-10-31'),
+      group(3, '2026-11-01'),
+      group(4, '2026-11-30'),
+    ]);
+
+    const result = await service.frequency({
+      from: '2026-10-01',
+      to: '2026-11-30',
+    });
+
+    expect(result).toEqual({
+      daily: [
+        { period: '2026-10-31', total: 2 },
+        { period: '2026-11-01', total: 3 },
+        { period: '2026-11-30', total: 4 },
+      ],
+      monthly: [
+        { period: '2026-10', total: 2 },
+        { period: '2026-11', total: 7 },
+      ],
+    });
+    expect(prisma.checkIn).not.toHaveProperty('findMany');
+  });
+
+  it('rejeita intervalo invertido sem consultar o banco', async () => {
+    await expect(
+      service.frequency({ from: '2026-11-30', to: '2026-11-01' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.checkIn.groupBy).not.toHaveBeenCalled();
+  });
+
+  it('rejeita datas fora do calendário', async () => {
+    await expect(
+      service.frequency({ from: '2026-02-30', to: '2026-03-01' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.checkIn.groupBy).not.toHaveBeenCalled();
+  });
+});

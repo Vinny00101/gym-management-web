@@ -4,6 +4,7 @@ import { MembersModule } from '../modules/members/members.module.js';
 import { StaffModule } from '../modules/staff/staff.module.js';
 import { CheckInsModule } from '../modules/check-ins/check-ins.module.js';
 import { WorkoutPlansModule } from '../modules/workout-plans/workout-plans.module.js';
+import { ReportsModule } from '../modules/reports/reports.module.js';
 import { CacheModule } from '../infra/cache/cache.module.js';
 import { AppConfigModule } from '../infra/config/config.module.js';
 import { PrismaModule } from '../infra/database/prisma.module.js';
@@ -25,6 +26,7 @@ import { ObservabilityModule } from './app.observability.js';
     StaffModule,
     WorkoutPlansModule,
     CheckInsModule,
+    ReportsModule,
     HealthModule,
     ObservabilityModule,
   ],

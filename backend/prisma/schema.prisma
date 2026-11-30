@@ -121,4 +121,5 @@ model CheckIn {
   @@unique([memberId, localDate])
   @@index([memberId, checkedInAt])
   @@index([checkedInAt])
+  @@index([localDate])
 }
