@@ -1,15 +1,26 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
+import { Role, UserStatus } from '../../generated/prisma/enums.js';
 import { PrismaService } from '../../infra/database/prisma.service.js';
+import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
 import { getSaoPauloLocalDate } from '../check-ins/check-ins.service.js';
 import type { FrequencyQueryDto } from './dto/frequency-query.dto.js';
 import type {
   FrequencyPeriodResponseDto,
   FrequencyResponseDto,
 } from './dto/frequency-response.dto.js';
+import type { InactiveMembersResponseDto } from './dto/inactive-members-response.dto.js';
+import type { ListInactiveMembersQueryDto } from './dto/list-inactive-members-query.dto.js';
 
 /** Intervalo padrão do relatório: últimos 30 dias locais, incluindo hoje. */
 const DEFAULT_RANGE_DAYS = 30;
+
+/** RD04: membro sem check-in há mais de 30 dias. */
+const INACTIVE_DAYS = 30;
 
 function parseLocalDate(value: string): Date {
   return new Date(`${value}T00:00:00.000Z`);
@@ -52,6 +63,74 @@ export class ReportsService {
     );
 
     return { daily, monthly };
+  }
+
+  /**
+   * RF16/RD04: lista membros ativos sem check-in há mais de 30 dias.
+   *
+   * O filtro de posse e o corte de 30 dias ficam no `where` do Prisma. O
+   * `none` cobre também membros sem nenhum check-in, porque a lista de
+   * check-ins recentes é vazia. O último check-in vem na mesma consulta da
+   * página, com `take: 1`, sem uma consulta por membro.
+   */
+  async inactiveMembers(
+    user: AuthenticatedUser,
+    query: ListInactiveMembersQueryDto,
+  ): Promise<InactiveMembersResponseDto> {
+    if (user.role !== Role.admin && user.role !== Role.trainer) {
+      throw new ForbiddenException('Acesso negado.');
+    }
+
+    const cutoff = this.getInactiveCutoff();
+    const where: Prisma.UserWhereInput = {
+      role: Role.member,
+      status: UserStatus.active,
+      ...(user.role === Role.trainer ? { instructorId: user.id } : {}),
+      checkIns: { none: { localDate: { gte: cutoff } } },
+    };
+
+    const [members, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          checkIns: {
+            orderBy: { checkedInAt: 'desc' },
+            take: 1,
+            select: { checkedInAt: true },
+          },
+        },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return {
+      items: members.map((member) => ({
+        id: member.id,
+        name: member.name,
+        email: member.email,
+        lastCheckIn: member.checkIns[0]?.checkedInAt ?? null,
+      })),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  }
+
+  /**
+   * Limite inclusivo do período recente: hoje menos 30 dias em
+   * America/Sao_Paulo. Quem tem check-in em `localDate >= cutoff` não entra
+   * na lista; portanto, o último check-in precisa ser anterior a essa data.
+   */
+  private getInactiveCutoff(): Date {
+    const cutoff = getSaoPauloLocalDate(new Date());
+    cutoff.setUTCDate(cutoff.getUTCDate() - INACTIVE_DAYS);
+    return cutoff;
   }
 
   /**
