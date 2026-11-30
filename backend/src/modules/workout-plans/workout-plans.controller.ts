@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Patch,
@@ -28,6 +29,7 @@ import { CreateDivisionPlanDto } from './dto/create-divisionplan.dto.js';
 import { CreateExerciseDto } from './dto/create-exercise.dto.js';
 import { AssignPlanDto } from './dto/assign-plan.dto.js';
 import { UpdateWorkoutPlanDto } from './dto/update-workout-plan.dto.js';
+import { WorkoutPlanEventsResponseDto } from './dto/plan-change-event-response.dto.js';
 
 @ApiTags('workout-plans')
 @Controller('workout-plans')
@@ -77,6 +79,31 @@ export class WorkoutPlanController {
     @Body() body: CreateWorkoutPlanDto,
   ) {
     return this.workoutPlanService.create(user, body);
+  }
+
+  @Get(':planId/events')
+  @Roles(Role.admin, Role.trainer)
+  @ApiParam({ name: 'planId', type: Number })
+  @ApiOperation({
+    summary: 'Consultar histórico de alterações do plano',
+    description:
+      'Acesso: admin (qualquer plano) ou trainer responsável pelo membro do plano. Member recebe 403. O histórico é somente leitura.',
+  })
+  @ApiOkResponse({
+    description: 'Eventos de alteração do plano em ordem cronológica.',
+    type: WorkoutPlanEventsResponseDto,
+  })
+  @ApiForbiddenResponse({
+    description: '403 FORBIDDEN: trainer sem posse do plano ou member.',
+  })
+  @ApiNotFoundResponse({
+    description: '404 NOT_FOUND: plano não encontrado.',
+  })
+  listEvents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('planId', ParseIntPipe) planId: number,
+  ) {
+    return this.workoutPlanService.listEvents(user, planId);
   }
 
   @Post(':planId/assign')

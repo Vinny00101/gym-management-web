@@ -16,6 +16,7 @@ RF13: registrar a entrada de membros ativos, limitando a um check-in por dia em 
 - Membros só registram a própria entrada; administradores informam `memberId`.
 - Apenas membros ativos podem fazer check-in.
 - `localDate` representa a data civil de São Paulo e a restrição única do banco impede duplicidade, inclusive em requisições concorrentes.
+- `localHour` grava a hora local (0–23) do check-in para o relatório de horários de pico; os dois campos são calculados a partir de `checkedInAt` em `America/Sao_Paulo`.
 - Conflitos `P2002` são convertidos pelo filtro global em `409 CONFLICT`.
 
 ## Dependências

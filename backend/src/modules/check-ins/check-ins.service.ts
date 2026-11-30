@@ -18,6 +18,12 @@ const SAO_PAULO_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', {
   day: '2-digit',
 });
 
+const SAO_PAULO_HOUR_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Sao_Paulo',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
+
 export function getSaoPauloLocalDate(instant: Date): Date {
   const parts = SAO_PAULO_DATE_FORMATTER.formatToParts(instant);
   const year = Number(parts.find((part) => part.type === 'year')?.value);
@@ -25,6 +31,20 @@ export function getSaoPauloLocalDate(instant: Date): Date {
   const day = Number(parts.find((part) => part.type === 'day')?.value);
 
   return new Date(Date.UTC(year, month - 1, day));
+}
+
+/**
+ * Hora local (0–23) em America/Sao_Paulo.
+ *
+ * O `hourCycle: 'h23'` garante que a meia-noite seja `00` e não `24`, o que
+ * mantém os 24 buckets do relatório de horários de pico consistentes.
+ */
+export function getSaoPauloLocalHour(instant: Date): number {
+  const hour = SAO_PAULO_HOUR_FORMATTER.formatToParts(instant).find(
+    (part) => part.type === 'hour',
+  )?.value;
+
+  return Number(hour);
 }
 
 @Injectable()
@@ -149,6 +169,7 @@ export class CheckInsService {
         memberId: member.id,
         checkedInAt,
         localDate: getSaoPauloLocalDate(checkedInAt),
+        localHour: getSaoPauloLocalHour(checkedInAt),
       },
       select: {
         id: true,

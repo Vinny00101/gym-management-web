@@ -306,6 +306,9 @@ describe('Workout plans (e2e)', () => {
         return { count: before - division.exercises.length };
       }),
     },
+    planChangeEvent: {
+      create: vi.fn(async ({ data }: any) => ({ id: 1, ...data })),
+    },
     $transaction: vi.fn(),
     $connect: vi.fn(),
     $disconnect: vi.fn(),

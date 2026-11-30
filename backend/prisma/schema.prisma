@@ -24,6 +24,18 @@ enum DivisionType {
   muscleGroup
 }
 
+/**
+ * RF18: tipo de alteração registrada no histórico do plano de treino.
+ * O valor fica em inglês para acompanhar os demais campos da API.
+ */
+enum PlanChangeAction {
+  created
+  updated
+  divisionAdded
+  exerciseAdded
+  assigned
+}
+
 model User {
   id           Int        @id @default(autoincrement())
   name         String
@@ -48,6 +60,9 @@ model User {
   trainerPlans WorkoutPlan[] @relation("TrainerPlans")
   memberPlans  WorkoutPlan[] @relation("MemberPlans")
   checkIns     CheckIn[]
+
+  // RF18: eventos em que o usuário foi o autor da alteração.
+  planChangeEvents PlanChangeEvent[] @relation("PlanChangeActor")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -77,11 +92,29 @@ model WorkoutPlan {
   member    User              @relation("MemberPlans", fields: [memberId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   activeFor User[]            @relation("UserActivePlan")
   divisions WorkoutDivision[]
+  changeEvents PlanChangeEvent[] @relation("PlanChangeEvents")
   createdAt DateTime          @default(now())
   updatedAt DateTime          @updatedAt
 
   @@index([trainerId])
   @@index([memberId])
+}
+
+/**
+ * RF18/RD06: histórico somente leitura de alterações do plano.
+ * Cada evento é gravado na mesma transação da alteração que o originou.
+ */
+model PlanChangeEvent {
+  id        Int              @id @default(autoincrement())
+  planId    Int
+  plan      WorkoutPlan      @relation("PlanChangeEvents", fields: [planId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  actorId   Int
+  actor     User             @relation("PlanChangeActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  action    PlanChangeAction
+  createdAt DateTime         @default(now())
+
+  @@index([planId, createdAt])
+  @@index([actorId])
 }
 
 model WorkoutDivision {
@@ -118,8 +151,13 @@ model CheckIn {
   // RD03: data local calculada em America/Sao_Paulo; a unicidade vale por dia.
   localDate DateTime @db.Date
 
+  // RF17: hora local (0–23) em America/Sao_Paulo, gravada para agregar os
+  // horários de pico sem depender de conversão de fuso na consulta.
+  localHour Int
+
   @@unique([memberId, localDate])
   @@index([memberId, checkedInAt])
   @@index([checkedInAt])
   @@index([localDate])
+  @@index([localDate, localHour])
 }

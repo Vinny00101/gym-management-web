@@ -117,6 +117,55 @@ describe('ReportsService', () => {
     expect(prisma.checkIn.groupBy).not.toHaveBeenCalled();
   });
 
+  it('restringe a rota de horários de pico ao administrador', () => {
+    const handler = Object.getOwnPropertyDescriptor(
+      ReportsController.prototype,
+      'peakHours',
+    )?.value as object;
+
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([Role.admin]);
+  });
+
+  it('agrupa por hora local do dia e devolve os 24 buckets preenchidos', async () => {
+    prisma.checkIn.groupBy.mockResolvedValue([
+      { localHour: 6, _count: { _all: 2 } },
+      { localHour: 18, _count: { _all: 1 } },
+    ]);
+
+    const result = await service.peakHours({ date: '2026-11-30' });
+
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledWith({
+      by: ['localHour'],
+      where: { localDate: new Date('2026-11-30T00:00:00.000Z') },
+      _count: { _all: true },
+    });
+    expect(result.date).toBe('2026-11-30');
+    expect(result.hours).toHaveLength(24);
+    expect(result.hours.every((item, index) => item.hour === index)).toBe(true);
+    expect(result.hours[6]).toEqual({ hour: 6, total: 2 });
+    expect(result.hours[18]).toEqual({ hour: 18, total: 1 });
+    expect(result.hours[0]).toEqual({ hour: 0, total: 0 });
+    expect(result.hours[23]).toEqual({ hour: 23, total: 0 });
+  });
+
+  it('usa o dia atual local quando date é omitido', async () => {
+    await service.peakHours({});
+
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { localDate: new Date('2026-11-30T00:00:00.000Z') },
+      }),
+    );
+  });
+
+  it('rejeita data inválida sem consultar o banco', async () => {
+    await expect(
+      service.peakHours({ date: '2026-02-30' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(prisma.checkIn.groupBy).not.toHaveBeenCalled();
+  });
+
   it('restringe a rota de membros sem frequência a admin e trainer', () => {
     const handler = Object.getOwnPropertyDescriptor(
       ReportsController.prototype,

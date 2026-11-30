@@ -2,11 +2,12 @@
 
 ## Responsabilidade
 
-RF15 e RF16: indicadores de frequência da academia e lista de membros ativos sem frequência recente. Nenhum registro individual de check-in sai do banco nos indicadores.
+RF15, RF16 e RF17: indicadores de frequência da academia, lista de membros ativos sem frequência recente e horários de pico. Nenhum registro individual de check-in sai do banco nos indicadores.
 
 ## Rotas
 
 - `GET /api/v1/reports/frequency` — totais de check-ins por dia e por mês.
+- `GET /api/v1/reports/peak-hours` — check-ins por faixa de uma hora em um dia.
 - `GET /api/v1/reports/inactive-members` — membros ativos sem check-in nos últimos 30 dias.
 
 ## Regras de negócio
@@ -19,6 +20,15 @@ RF15 e RF16: indicadores de frequência da academia e lista de membros ativos se
 - `from` maior que `to` ou data fora do calendário retorna `400`.
 - A agregação diária usa `prisma.checkIn.groupBy` por `localDate`; o total mensal reduz os totais diários em memória, sem trazer check-ins individuais.
 - Cada item de `daily` tem `period` (`YYYY-MM-DD`) e `total`; cada item de `monthly` tem `period` (`YYYY-MM`) e `total`.
+
+### Horários de pico (RF17/RD12)
+
+- Apenas `admin` acessa; `trainer` e `member` recebem `403`.
+- `date` é opcional, no formato `YYYY-MM-DD` em `America/Sao_Paulo`; sem `date`, usa o dia atual local.
+- Data inválida ou fora do calendário retorna `400`.
+- A hora local é gravada em `CheckIn.localHour` (`Int`, 0–23) no momento do check-in, calculada a partir de `checkedInAt` em `America/Sao_Paulo`.
+- A agregação usa `prisma.checkIn.groupBy` por `localHour` filtrado por `localDate`; nenhum check-in individual é carregado.
+- A resposta traz `date` e sempre 24 itens `{ hour, total }`, de 0 a 23, com total zero nas horas vazias.
 
 ### Membros sem frequência (RF16/RD04)
 

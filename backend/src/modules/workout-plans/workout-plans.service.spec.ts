@@ -8,9 +8,15 @@ import type { CreateDivisionPlanDto } from './dto/create-divisionplan.dto.js';
 import type { CreateExerciseDto } from './dto/create-exercise.dto.js';
 import type { AssignPlanDto } from './dto/assign-plan.dto.js';
 import type { UpdateWorkoutPlanDto } from './dto/update-workout-plan.dto.js';
-import { DivisionType, Role } from '../../generated/prisma/enums.js';
+import {
+  DivisionType,
+  PlanChangeAction,
+  Role,
+} from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../infra/database/prisma.service.js';
+import { ROLES_KEY } from '../../shared/identity/decorators/roles.decorator.js';
 import { OwnershipService } from '../../shared/identity/ownership.service.js';
+import { WorkoutPlanController } from './workout-plans.controller.js';
 import { WorkoutPlanService } from './workout-plans.service.js';
 
 describe('WorkoutPlanService', () => {
@@ -55,8 +61,13 @@ describe('WorkoutPlanService', () => {
       update: vi.fn(),
       deleteMany: vi.fn(),
     },
-    $transaction: vi.fn(async (callback: (tx: any) => unknown) =>
-      callback(prisma),
+    planChangeEvent: {
+      create: vi.fn(),
+      findMany: vi.fn(),
+      count: vi.fn(),
+    },
+    $transaction: vi.fn(async (arg: any) =>
+      Array.isArray(arg) ? Promise.all(arg) : arg(prisma),
     ),
   };
 
@@ -135,6 +146,13 @@ describe('WorkoutPlanService', () => {
       createdAt: new Date('2026-11-26T12:00:00.000Z'),
       updatedAt: new Date('2026-11-26T12:00:00.000Z'),
     }));
+    prisma.planChangeEvent.create.mockImplementation(async ({ data }: any) => ({
+      id: 1,
+      createdAt: new Date('2026-11-26T12:00:00.000Z'),
+      ...data,
+    }));
+    prisma.planChangeEvent.findMany.mockResolvedValue([]);
+    prisma.planChangeEvent.count.mockResolvedValue(0);
   });
 
   it('cria o plano com as divisões e retorna o plano criado', async () => {
@@ -781,5 +799,171 @@ describe('WorkoutPlanService', () => {
 
     expect(prisma.$transaction).toHaveBeenCalledOnce();
     expect(prisma.workoutDivision.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('restringe a rota de eventos a admin e trainer', () => {
+    const handler = Object.getOwnPropertyDescriptor(
+      WorkoutPlanController.prototype,
+      'listEvents',
+    )?.value as object;
+
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toEqual([
+      Role.admin,
+      Role.trainer,
+    ]);
+  });
+
+  it('grava evento de criação junto com o plano na mesma transação', async () => {
+    await service.create(trainer, makeDto());
+
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    expect(prisma.planChangeEvent.create).toHaveBeenCalledWith({
+      data: {
+        planId: 100,
+        actorId: trainer.id,
+        action: PlanChangeAction.created,
+      },
+    });
+  });
+
+  it('grava evento de atribuição apenas quando o plano vira o ativo', async () => {
+    await service.assign(trainer, 100, { memberId: member.id });
+
+    expect(prisma.planChangeEvent.create).toHaveBeenCalledWith({
+      data: {
+        planId: 100,
+        actorId: trainer.id,
+        action: PlanChangeAction.assigned,
+      },
+    });
+  });
+
+  it('não grava evento ao reatribuir o mesmo plano', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      ...member,
+      activePlanId: 100,
+      activePlanAssignedAt: new Date('2026-11-26T12:00:00.000Z'),
+    });
+
+    await service.assign(trainer, 100, { memberId: member.id });
+
+    expect(prisma.planChangeEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('grava evento de edição ao atualizar o plano', async () => {
+    await service.update(trainer, 100, { name: 'Treino novo' });
+
+    expect(prisma.planChangeEvent.create).toHaveBeenCalledWith({
+      data: {
+        planId: 100,
+        actorId: trainer.id,
+        action: PlanChangeAction.updated,
+      },
+    });
+  });
+
+  it('não grava evento quando o PATCH não altera nenhum campo', async () => {
+    await service.update(trainer, 100, {});
+
+    expect(prisma.planChangeEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('grava evento ao adicionar divisão', async () => {
+    await service.addDivision(trainer, 100, {
+      name: 'Costas',
+      type: DivisionType.muscleGroup,
+    });
+
+    expect(prisma.planChangeEvent.create).toHaveBeenCalledWith({
+      data: {
+        planId: 100,
+        actorId: trainer.id,
+        action: PlanChangeAction.divisionAdded,
+      },
+    });
+  });
+
+  it('grava evento ao adicionar exercício', async () => {
+    await service.addExercise(trainer, 100, 10, {
+      name: 'Supino',
+      sets: 3,
+      repetitions: 12,
+    });
+
+    expect(prisma.planChangeEvent.create).toHaveBeenCalledWith({
+      data: {
+        planId: 100,
+        actorId: trainer.id,
+        action: PlanChangeAction.exerciseAdded,
+      },
+    });
+  });
+
+  it('não grava evento quando a alteração falha', async () => {
+    prisma.workoutPlan.update.mockRejectedValue(new Error('falha de escrita'));
+
+    await expect(
+      service.update(trainer, 100, { name: 'Treino novo' }),
+    ).rejects.toThrow('falha de escrita');
+
+    expect(prisma.planChangeEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('admin consulta qualquer plano e recebe items e total ordenados', async () => {
+    const event = {
+      id: 1,
+      planId: 100,
+      actorId: trainer.id,
+      action: PlanChangeAction.created,
+      createdAt: new Date('2026-11-26T12:00:00.000Z'),
+    };
+    prisma.planChangeEvent.findMany.mockResolvedValue([event]);
+    prisma.planChangeEvent.count.mockResolvedValue(1);
+
+    const result = await service.listEvents({ id: 1, role: Role.admin }, 100);
+
+    expect(result).toEqual({ items: [event], total: 1 });
+    expect(prisma.planChangeEvent.findMany).toHaveBeenCalledWith({
+      where: { planId: 100 },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        planId: true,
+        actorId: true,
+        action: true,
+        createdAt: true,
+      },
+    });
+    expect(prisma.planChangeEvent.count).toHaveBeenCalledWith({
+      where: { planId: 100 },
+    });
+  });
+
+  it('trainer consulta plano de membro associado', async () => {
+    await service.listEvents(trainer, 100);
+
+    expect(assertOwnership).toHaveBeenCalledWith(trainer, member);
+    expect(prisma.planChangeEvent.findMany).toHaveBeenCalled();
+  });
+
+  it('nega trainer sem posse e member sem consultar eventos', async () => {
+    await expect(
+      service.listEvents({ id: 9, role: Role.trainer }, 100),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.listEvents({ id: member.id, role: Role.member }, 100),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(prisma.planChangeEvent.findMany).not.toHaveBeenCalled();
+  });
+
+  it('retorna 404 para plano inexistente no histórico', async () => {
+    prisma.workoutPlan.findUnique.mockResolvedValue(null);
+
+    await expect(
+      service.listEvents({ id: 1, role: Role.admin }, 999),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(prisma.planChangeEvent.findMany).not.toHaveBeenCalled();
   });
 });
