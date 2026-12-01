@@ -1,36 +1,57 @@
-# Arquitetura do backend
+# Arquitetura do projeto
 
 Voltar para o [README](../README.md).
-Este documento apresenta toda a arquitetura que foi proposta para o projeto.
+Este documento apresenta a arquitetura atual do projeto.
 
-## Estrutura alvo
+## Estrutura do repositório
+
+```text
+.
+├── .github/workflows/ci.yml       # testes, build, smoke test e publicação no GHCR
+├── backend/                       # API NestJS
+│   ├── prisma/                    # schema.prisma e migrations
+│   ├── src/                       # código da API
+│   ├── test/                      # testes e2e e setup compartilhado
+│   ├── Dockerfile                 # imagens da API e do migrate
+│   └── prisma.config.ts
+├── frontend/                      # painel Vue 3 + Vite
+│   ├── public/                    # arquivos estáticos
+│   └── src/                       # código do painel
+├── docker/
+│   ├── docker-compose.dev.yml     # Postgres e Redis para desenvolvimento
+│   ├── docker-compose.prod.yml    # NGINX, API, migrate, Postgres e Redis
+│   └── nginx.conf                 # proxy reverso e balanceamento
+├── docs/                          # requisitos, arquitetura e padrões
+└── .env.example                   # variáveis do backend e do Compose
+```
+
+## Backend
 
 ```text
 backend/src/
 ├── main.ts                    # bootstrap + setupApp(app)
 ├── app/
 │   ├── app.module.ts          # composição: infra + shared + módulos de domínio
-│   └── app.config.ts           # configuração compartilhada com os testes
+│   ├── app.config.ts          # pipeline HTTP (helmet, Swagger, versão), comum aos testes
+│   └── app.observability.ts   # nestjs-pino, Observe e Terminus
 ├── infra/
-│   ├── config/                # ConfigModule + Joi (REDIS_URL, CACHE_TTL)
+│   ├── config/                # ConfigModule + validação do ambiente com Joi
 │   ├── database/              # PrismaModule + PrismaService
-│   ├── cache/                 # CacheModule.registerAsync + Redis + cache-keys.ts
-│   ├── http/                  # helmet, Swagger (documentFactory), throttler
-│   ├── logging/               # nestjs-pino, redaction, request id
-│   ├── observability/         # ObserveModule + TerminusModule
+│   ├── cache/                 # CacheModule (Redis), cache-keys.ts e cache-ops.ts
 │   └── health/                # HealthController → /api/health
 ├── shared/
-│   ├── identity/              # JwtModule, guards, @Public/@Roles/@CurrentUser, auth.types, OwnershipService
+│   ├── identity/              # JWT, guards globais, throttler, decorators, OwnershipService
 │   ├── errors/                # ApiExceptionFilter (RNF02)
 │   ├── security/              # SecurityEventService/interceptor + SensitiveDataInterceptor
-│   └── middleware/            # RequestId, sanitização, ValidationPipe
+│   └── middleware/            # request id, sanitização, validação e pipes
 ├── modules/
 │   ├── auth/                  # RF01 — login, refresh, logout, PasswordService, RefreshTokenService
 │   ├── members/               # RF03–RF07
 │   ├── staff/                 # RF02
-│   ├── workout-plans/         # RF08–RF12
+│   ├── workout-plans/         # RF08–RF12, RF18 e RF19
 │   ├── check-ins/             # RF13–RF14
-│   └── reports/               # RF15–RF18
+│   └── reports/               # RF15–RF17
+├── scripts/                   # tarefas fora da API: criação do primeiro administrador
 └── generated/prisma/          # código gerado pelo Prisma — não editar
 ```
 
@@ -39,9 +60,9 @@ Cada módulo segue o mesmo formato:
 ```text
 modules/workout-plans/
 ├── workout-plans.module.ts
-├── workout-plans.controller.ts
+├── workout-plans.controller.ts    # um módulo pode ter mais de um controller
 ├── workout-plans.service.ts
-├── dto/create-workout-plan.dto.ts
+├── dto/
 ├── workout-plans.service.spec.ts
 └── README.md
 ```
@@ -52,14 +73,30 @@ O `README.md` de cada módulo descreve: **Responsabilidade** (RF/RD atendidos), 
 
 | Pasta | Responsabilidade | Não faz |
 | --- | --- | --- |
-| `infra/` | Adaptadores para sistemas externos (Postgres, Redis, env, pino, Observe) | Regras de negócio, autorização por papel/posse |
+| `app/` | Composição dos módulos, pipeline HTTP global e observabilidade (pino, Observe) | Regras de negócio |
+| `infra/` | Adaptadores para sistemas externos (Postgres, Redis, env) e health check | Regras de negócio, autorização por papel/posse |
 | `shared/` | Regras que atravessam domínios (authN/authZ, formato de erro, segurança, sanitização) | Regras de um domínio específico |
 | `modules/` | Casos de uso de um domínio | Configuração de banco/cache, pipeline global |
+| `scripts/` | Tarefas executadas fora da API, uma vez por deploy ou sob demanda | Atender requisições HTTP |
+
+## Frontend
+
+```text
+frontend/src/
+├── main.ts          # inicialização do Vue
+├── App.vue          # componente raiz
+├── router.ts        # rotas
+├── views/           # telas (home/ reúne os blocos da tela inicial)
+├── components/      # componentes reutilizáveis
+├── stores/          # estado: auth, directory e toast
+├── lib/             # cliente HTTP, tipos e utilitários
+└── style.css        # estilos globais
+```
 
 ## Deploy
 
 O deploy usa Docker Compose, sem orquestração Kubernetes. A borda fica com o NGINX, responsável por roteamento e balanceamento de carga entre as réplicas da API. A API roda em duas instâncias stateless, com Postgres e Redis em volumes nomeados.
 
-O compose de deploy fica em `docker/docker-compose.prod.yml`, ao lado do compose de desenvolvimento, e a configuração do NGINX em `docker/nginx.conf`. O serviço `migrate` aplica as migrations do Prisma antes de liberar as réplicas; o `seed` fica atrás do perfil `seed` para criar o primeiro administrador. O NGINX atende em HTTP, distribui as requisições em round-robin, reconsulta o DNS do Docker para acompanhar as réplicas e tenta a próxima quando uma não responde. As imagens da API e do `migrate` vêm do GitHub Packages (GHCR), publicadas pela CI depois dos testes e do smoke test. Não há afinidade de sessão: refresh tokens ficam no Postgres e o cache no Redis.
+O compose de deploy fica em `docker/docker-compose.prod.yml`, ao lado do compose de desenvolvimento, e a configuração do NGINX em `docker/nginx.conf`. O serviço `migrate` aplica as migrations do Prisma e cria o primeiro administrador antes de liberar as réplicas; as variáveis `ADMIN_*` só chegam a ele. O NGINX atende em HTTP, distribui as requisições em round-robin, reconsulta o DNS do Docker para acompanhar as réplicas e tenta a próxima quando uma não responde. As imagens da API e do `migrate` vêm do GitHub Packages (GHCR), publicadas pela CI depois dos testes e do smoke test. Não há afinidade de sessão: refresh tokens ficam no Postgres e o cache no Redis.
 
 Quando o frontend estiver pronto, o mesmo NGINX serve os arquivos estáticos em `/` e continua encaminhando `/api` para a API, na mesma origem e sem CORS.

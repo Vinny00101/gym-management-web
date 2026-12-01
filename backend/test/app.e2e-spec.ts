@@ -10,8 +10,6 @@ describe('App (e2e)', () => {
   let AppModule: typeof import('./../src/app/app.module.js').AppModule;
 
   beforeAll(async () => {
-    // O seed precisa de ADMIN_NAME; o teste não depende do .env da máquina.
-    process.env.ADMIN_NAME ??= 'Administrador';
     // Cache em memória: e2e não deve exigir Redis nem rede.
     process.env.NODE_ENV ??= 'test';
     ({ AppModule } = await import('./../src/app/app.module.js'));
