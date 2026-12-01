@@ -54,9 +54,9 @@ describe('Histórico de alterações do plano (e2e)', () => {
   let jwt: JwtService;
 
   const instant = (value: string) => new Date(`${value}.000Z`);
-  const plans = new Map<number, { id: number; member: any }>([
-    [100, { id: 100, member: { id: 10, instructorId: 2 } }],
-    [200, { id: 200, member: { id: 11, instructorId: 3 } }],
+  const plans = new Map<number, { id: number; trainerId: number }>([
+    [100, { id: 100, trainerId: 2 }],
+    [200, { id: 200, trainerId: 3 }],
   ]);
   const events = [
     {
@@ -161,7 +161,7 @@ describe('Histórico de alterações do plano (e2e)', () => {
     expect(response.text).not.toContain('passwordHash');
   });
 
-  it('trainer responsável consulta o histórico do próprio membro', async () => {
+  it('trainer consulta o histórico do plano que criou', async () => {
     const token = await tokenFor(2, Role.trainer);
     const response = await request(app.getHttpServer())
       .get('/api/v1/workout-plans/100/events')
@@ -177,7 +177,7 @@ describe('Histórico de alterações do plano (e2e)', () => {
     );
   });
 
-  it('nega trainer de outro membro, member e requisição sem token', async () => {
+  it('nega outro trainer, member e requisição sem token', async () => {
     const otherTrainerToken = await tokenFor(3, Role.trainer);
     const memberToken = await tokenFor(10, Role.member);
 

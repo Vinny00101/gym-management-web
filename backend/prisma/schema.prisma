@@ -53,21 +53,22 @@ model User {
   refreshTokens RefreshToken[]
 
   // RD07: o plano atual é uma referência única; planos antigos ficam persistidos.
-  activePlanId         Int?         @unique
+  activePlanId         Int?
   activePlan           WorkoutPlan? @relation("UserActivePlan", fields: [activePlanId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   activePlanAssignedAt DateTime?
 
   trainerPlans WorkoutPlan[] @relation("TrainerPlans")
-  memberPlans  WorkoutPlan[] @relation("MemberPlans")
   checkIns     CheckIn[]
 
   // RF18: eventos em que o usuário foi o autor da alteração.
   planChangeEvents PlanChangeEvent[] @relation("PlanChangeActor")
+  planAssignments  PlanChangeEvent[] @relation("PlanChangeMember")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([instructorId])
+  @@index([activePlanId])
 }
 
 model RefreshToken {
@@ -88,8 +89,6 @@ model WorkoutPlan {
   objective String
   trainerId Int
   trainer   User              @relation("TrainerPlans", fields: [trainerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  memberId  Int
-  member    User              @relation("MemberPlans", fields: [memberId], references: [id], onDelete: Cascade, onUpdate: Cascade)
   activeFor User[]            @relation("UserActivePlan")
   divisions WorkoutDivision[]
   changeEvents PlanChangeEvent[] @relation("PlanChangeEvents")
@@ -97,7 +96,6 @@ model WorkoutPlan {
   updatedAt DateTime          @updatedAt
 
   @@index([trainerId])
-  @@index([memberId])
 }
 
 /**
@@ -111,10 +109,14 @@ model PlanChangeEvent {
   actorId   Int
   actor     User             @relation("PlanChangeActor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Cascade)
   action    PlanChangeAction
+  // Membro que recebeu o plano; preenchido apenas em "assigned".
+  memberId  Int?
+  member    User?            @relation("PlanChangeMember", fields: [memberId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   createdAt DateTime         @default(now())
 
   @@index([planId, createdAt])
   @@index([actorId])
+  @@index([memberId])
 }
 
 model WorkoutDivision {

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { ArrayMinSize, IsInt, IsNotEmpty, IsOptional, IsString, MaxLength, Min, ValidateNested } from "class-validator";
+import { ArrayMinSize, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { CreateDivisionPlanDto } from "./create-divisionplan.dto.js";
 
@@ -14,11 +14,6 @@ export class CreateWorkoutPlanDto {
     @IsOptional()
     @IsString()
     objective?: string;
-
-    @ApiProperty({ example: 1 })
-    @IsInt()
-    @Min(1)
-    memberId: number;
 
     @ApiProperty({ type: [CreateDivisionPlanDto] })
     @ValidateNested({ each: true })

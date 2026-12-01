@@ -130,7 +130,6 @@ describe('Workout plans (e2e)', () => {
   const persistedPlan: any = {
     id: 100,
     trainerId: 2,
-    memberId: 10,
     name: 'Treino A',
     objective: 'Hipertrofia',
     divisions: [],
@@ -211,16 +210,32 @@ describe('Workout plans (e2e)', () => {
         return updated;
       }),
       updateMany: vi.fn(),
+      findMany: vi.fn(async ({ where }: any) =>
+        [...users.values()].filter(
+          (user) => user.activePlanId === where.activePlanId,
+        ),
+      ),
     },
     workoutPlan: {
       findUnique: vi.fn(async ({ where }: any) =>
         where.id === 100
           ? {
               ...persistedPlan,
-              member: users.get(10),
+              trainer: { id: 2, name: 'Instrutor' },
+              activeFor: [],
+              _count: { divisions: persistedPlan.divisions.length },
             }
           : null,
       ),
+      findMany: vi.fn(async () => [
+        {
+          ...persistedPlan,
+          trainer: { id: 2, name: 'Instrutor' },
+          activeFor: [],
+          _count: { divisions: 1 },
+        },
+      ]),
+      count: vi.fn(async () => 1),
       update: vi.fn(async ({ data }: any) => {
         Object.assign(persistedPlan, data);
         return persistedPlan;
@@ -230,7 +245,6 @@ describe('Workout plans (e2e)', () => {
         name: data.name,
         objective: data.objective,
         trainerId: data.trainerId,
-        memberId: data.memberId,
         divisions: data.divisions.create.map(
           (division: Record<string, unknown>, index: number) => ({
             id: index + 1,
@@ -317,7 +331,6 @@ describe('Workout plans (e2e)', () => {
   const validBody = {
     name: 'Treino A - Peitoral',
     objective: 'Hipertrofia',
-    memberId: 10,
     divisions: [
       { name: 'Segunda - Peitoral', type: DivisionType.day, order: 1 },
     ],
@@ -325,7 +338,10 @@ describe('Workout plans (e2e)', () => {
 
   beforeAll(async () => {
     prismaMock.$transaction.mockImplementation(
-      (callback: (tx: any) => unknown) => callback(prismaMock),
+      (operation: any) =>
+        Array.isArray(operation)
+          ? Promise.all(operation)
+          : operation(prismaMock),
     );
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -374,7 +390,6 @@ describe('Workout plans (e2e)', () => {
       name: validBody.name,
       objective: validBody.objective,
       trainerId: 2,
-      memberId: 10,
       divisions: [
         {
           id: 1,
@@ -390,7 +405,7 @@ describe('Workout plans (e2e)', () => {
 
     const createCall = prismaMock.workoutPlan.create.mock.calls[0]?.[0];
     expect(createCall.data.trainerId).toBe(2);
-    expect(createCall.data.memberId).toBe(10);
+    expect(createCall.data).not.toHaveProperty('memberId');
     expect(createCall.data.divisions.create).toHaveLength(1);
   });
 
@@ -402,7 +417,6 @@ describe('Workout plans (e2e)', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Treino B',
-        memberId: 10,
         divisions: [
           { name: 'Peitoral', type: DivisionType.muscleGroup },
           { name: 'Costas', type: DivisionType.muscleGroup },
@@ -430,18 +444,6 @@ describe('Workout plans (e2e)', () => {
       .post('/api/v1/workout-plans')
       .set('Authorization', `Bearer ${memberToken}`)
       .send(validBody)
-      .expect(403);
-
-    expect(prismaMock.workoutPlan.create).not.toHaveBeenCalled();
-  });
-
-  it('retorna 403 para instrutor de outro membro', async () => {
-    const token = await tokenFor(2, Role.trainer);
-
-    await request(app.getHttpServer())
-      .post('/api/v1/workout-plans')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ ...validBody, memberId: 11 })
       .expect(403);
 
     expect(prismaMock.workoutPlan.create).not.toHaveBeenCalled();
@@ -487,17 +489,12 @@ describe('Workout plans (e2e)', () => {
       .send({ ...validBody, activePlanId: 999 })
       .expect(400);
 
-    expect(prismaMock.workoutPlan.create).not.toHaveBeenCalled();
-  });
-
-  it('retorna 404 para membro inexistente', async () => {
-    const token = await tokenFor(2, Role.trainer);
-
+    // O plano não pertence mais a um membro: a atribuição é feita em assign.
     await request(app.getHttpServer())
       .post('/api/v1/workout-plans')
       .set('Authorization', `Bearer ${token}`)
-      .send({ ...validBody, memberId: 999 })
-      .expect(404);
+      .send({ ...validBody, memberId: 10 })
+      .expect(400);
 
     expect(prismaMock.workoutPlan.create).not.toHaveBeenCalled();
   });
@@ -662,6 +659,32 @@ describe('Workout plans (e2e)', () => {
     expect(prismaMock.workoutPlan.update).not.toHaveBeenCalled();
   });
 
+  it('lista e detalha planos por papel, com paginação validada', async () => {
+    const trainerToken = await tokenFor(2, Role.trainer);
+    const otherTrainerToken = await tokenFor(3, Role.trainer);
+    const adminToken = await tokenFor(1, Role.admin);
+    const memberToken = await tokenFor(10, Role.member);
+    const get = (path: string, token: string) =>
+      request(app.getHttpServer())
+        .get(`/api/v1/workout-plans${path}`)
+        .set('Authorization', `Bearer ${token}`);
+
+    const list = await get('?page=1&pageSize=5&search=treino', trainerToken).expect(200);
+    expect(list.body).toMatchObject({ total: 1, page: 1, pageSize: 5 });
+    expect(list.body.items[0]).toMatchObject({ id: 100, members: [] });
+    await get('', adminToken).expect(200);
+    await get('', memberToken).expect(403);
+    await get('?pageSize=101', trainerToken).expect(400);
+
+    const detail = await get('/100', trainerToken).expect(200);
+    expect(detail.body.divisions[0].exercises[0].name).toBe('Supino reto');
+    await get('/100', adminToken).expect(200);
+    await get('/100', otherTrainerToken).expect(403);
+    await get('/100', memberToken).expect(403);
+    await get('/999', trainerToken).expect(404);
+    await request(app.getHttpServer()).get('/api/v1/workout-plans').expect(401);
+  });
+
   it('retorna 200 e atribui o plano ao membro de forma idempotente', async () => {
     const token = await tokenFor(2, Role.trainer);
 
@@ -792,7 +815,7 @@ describe('Workout plans (e2e)', () => {
       .expect(404);
   });
 
-  it('retorna 403 para outro instrutor, membro divergente e papel não autorizado', async () => {
+  it('retorna 403 para outro instrutor, membro de outro instrutor e papel não autorizado', async () => {
     const otherTrainerToken = await tokenFor(3, Role.trainer);
     const memberToken = await tokenFor(10, Role.member);
     const adminToken = await tokenFor(1, Role.admin);

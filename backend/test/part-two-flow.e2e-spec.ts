@@ -193,6 +193,11 @@ describe('Part 2 complete flow (e2e)', () => {
         if (!user || (where.role && user.role !== where.role)) return null;
         return select ? selectUser(user, select) : user;
       }),
+      findMany: vi.fn(async ({ where }: any) =>
+        [...users.values()].filter(
+          (user) => user.activePlanId === where.activePlanId,
+        ),
+      ),
       update: vi.fn(async ({ where, data }: any) => {
         const user = users.get(where.id);
         if (!user) return null;
@@ -208,7 +213,6 @@ describe('Part 2 complete flow (e2e)', () => {
           name: data.name,
           objective: data.objective,
           trainerId: data.trainerId,
-          memberId: data.memberId,
           createdAt: new Date('2026-11-26T12:00:00.000Z'),
           updatedAt: new Date('2026-11-26T12:00:00.000Z'),
           divisions: data.divisions.create.map(
@@ -228,16 +232,6 @@ describe('Part 2 complete flow (e2e)', () => {
         const result: Record<string, unknown> = {};
         if (select.id) result.id = plan.id;
         if (select.trainerId) result.trainerId = plan.trainerId;
-        if (select.memberId) result.memberId = plan.memberId;
-        if (select.member) {
-          const member = users.get(plan.memberId);
-          result.member = member
-            ? {
-                id: member.id,
-                instructorId: member.instructorId,
-              }
-            : null;
-        }
         return result;
       }),
     },
@@ -346,7 +340,6 @@ describe('Part 2 complete flow (e2e)', () => {
       .send({
         name: 'Treino A',
         objective: 'Hipertrofia',
-        memberId: 10,
         divisions: [{ name: 'Peitoral', type: DivisionType.day }],
       })
       .expect(201);
@@ -410,7 +403,7 @@ describe('Part 2 complete flow (e2e)', () => {
     expect(denied).toHaveBeenCalled();
   });
 
-  it('publica no Swagger as oito rotas da Parte 2, seus papéis e códigos', async () => {
+  it('publica no Swagger as rotas da Parte 2, seus papéis e códigos', async () => {
     const response = await request(app.getHttpServer())
       .get('/api/docs-json')
       .expect(200);
@@ -419,7 +412,14 @@ describe('Part 2 complete flow (e2e)', () => {
       [
         '/api/v1/workout-plans',
         'post',
-        ['201', '400', '403', '404'],
+        ['201', '400', '403'],
+        'trainer',
+      ],
+      ['/api/v1/workout-plans', 'get', ['200', '400', '403'], 'trainer'],
+      [
+        '/api/v1/workout-plans/{planId}',
+        'get',
+        ['200', '403', '404'],
         'trainer',
       ],
       [

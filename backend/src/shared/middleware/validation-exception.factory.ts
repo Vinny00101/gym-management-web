@@ -28,6 +28,7 @@ const FIELD_LABELS: Record<string, string> = {
   repetitions: 'repetições',
   notes: 'observações',
   objective: 'objetivo',
+  search: 'busca',
   divisions: 'divisões',
   exercises: 'exercícios',
 };

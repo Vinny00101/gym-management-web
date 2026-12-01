@@ -45,12 +45,15 @@ describe('WorkoutPlanService', () => {
     user: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
+      findMany: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
     },
     workoutPlan: {
       create: vi.fn(),
       findUnique: vi.fn(),
+      findMany: vi.fn(),
+      count: vi.fn(),
       update: vi.fn(),
     },
     workoutDivision: {
@@ -89,7 +92,6 @@ describe('WorkoutPlanService', () => {
   ): CreateWorkoutPlanDto => ({
     name: '  Treino A - Peitoral  ',
     objective: '  Hipertrofia  ',
-    memberId: member.id,
     divisions: [
       { name: '  Segunda - Peitoral  ', type: DivisionType.day },
       { name: 'Terça - Costas', type: DivisionType.muscleGroup, order: 2 },
@@ -101,11 +103,10 @@ describe('WorkoutPlanService', () => {
     vi.clearAllMocks();
     prisma.user.findUnique.mockResolvedValue(member);
     prisma.user.findFirst.mockResolvedValue(member);
+    prisma.user.findMany.mockResolvedValue([member]);
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
       trainerId: trainer.id,
-      memberId: member.id,
-      member,
       divisions: [],
     });
     prisma.workoutDivision.count.mockResolvedValue(1);
@@ -140,7 +141,6 @@ describe('WorkoutPlanService', () => {
       name: data.name,
       objective: data.objective,
       trainerId: data.trainerId,
-      memberId: data.memberId,
       divisions: data.divisions.create.map(
         (division: Record<string, unknown>, index: number) => ({
           id: index + 1,
@@ -163,17 +163,11 @@ describe('WorkoutPlanService', () => {
   it('cria o plano com as divisões e retorna o plano criado', async () => {
     const result = await service.create(trainer, makeDto());
 
-    expect(prisma.user.findUnique).toHaveBeenCalledWith({
-      where: { id: member.id },
-      select: { id: true, name: true, instructorId: true, passwordHash: false },
-    });
-    expect(assertOwnership).toHaveBeenCalledWith(trainer, member);
     expect(prisma.workoutPlan.create).toHaveBeenCalledWith({
       data: {
         name: 'Treino A - Peitoral',
         objective: 'Hipertrofia',
         trainerId: trainer.id,
-        memberId: member.id,
         divisions: {
           create: [
             {
@@ -196,7 +190,6 @@ describe('WorkoutPlanService', () => {
       name: 'Treino A - Peitoral',
       objective: 'Hipertrofia',
       trainerId: trainer.id,
-      memberId: member.id,
       divisions: [
         {
           id: 1,
@@ -294,27 +287,7 @@ describe('WorkoutPlanService', () => {
     expect(prisma.workoutPlan.create).not.toHaveBeenCalled();
   });
 
-  it('retorna 404 quando o membro não existe', async () => {
-    prisma.user.findUnique.mockResolvedValue(null);
-
-    await expect(service.create(trainer, makeDto())).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
-    expect(assertOwnership).not.toHaveBeenCalled();
-    expect(prisma.workoutPlan.create).not.toHaveBeenCalled();
-  });
-
-  it('nega o instrutor que não é responsável pelo membro', async () => {
-    prisma.user.findUnique.mockResolvedValue(otherMember);
-
-    await expect(service.create(trainer, makeDto())).rejects.toBeInstanceOf(
-      ForbiddenException,
-    );
-    expect(assertOwnership).toHaveBeenCalledWith(trainer, otherMember);
-    expect(prisma.workoutPlan.create).not.toHaveBeenCalled();
-  });
-
-  it('cria como rascunho, sem alterar o plano ativo do membro', async () => {
+  it('cria sem membros, sem alterar o plano ativo de ninguém', async () => {
     await service.create(trainer, makeDto());
 
     expect(prisma.user.update).not.toHaveBeenCalled();
@@ -329,7 +302,6 @@ describe('WorkoutPlanService', () => {
 
     const result = await service.addDivision(trainer, 100, body);
 
-    expect(assertOwnership).toHaveBeenCalledWith(trainer, member);
     expect(prisma.workoutDivision.create).toHaveBeenCalledWith({
       data: {
         planId: 100,
@@ -397,10 +369,10 @@ describe('WorkoutPlanService', () => {
     expect(prisma.exercise.create).not.toHaveBeenCalled();
   });
 
-  it('nega instrutor sem posse do membro do plano', async () => {
+  it('nega instrutor que não criou o plano, mesmo responsável pelo membro', async () => {
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
-      member: otherMember,
+      trainerId: 9,
     });
 
     await expect(
@@ -410,6 +382,13 @@ describe('WorkoutPlanService', () => {
         repetitions: 12,
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.addDivision(trainer, 100, {
+        name: 'Costas',
+        type: DivisionType.muscleGroup,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.workoutDivision.create).not.toHaveBeenCalled();
 
     expect(prisma.exercise.create).not.toHaveBeenCalled();
   });
@@ -451,20 +430,10 @@ describe('WorkoutPlanService', () => {
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
       trainerId: 9,
-      memberId: member.id,
     });
 
     await expect(
       service.assign(trainer, 100, { memberId: member.id }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
-    expect(prisma.user.update).not.toHaveBeenCalled();
-  });
-
-  it('nega a atribuição quando o memberId não pertence ao plano', async () => {
-    await expect(
-      service.assign(trainer, 100, { memberId: otherMember.id }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
@@ -517,7 +486,6 @@ describe('WorkoutPlanService', () => {
       name: 'Treino A',
       objective: 'Hipertrofia',
       trainerId: trainer.id,
-      memberId: member.id,
       divisions: [
         {
           id: 10,
@@ -613,7 +581,6 @@ describe('WorkoutPlanService', () => {
     const planWithExercises = {
       id: 100,
       trainerId: trainer.id,
-      memberId: member.id,
       name: 'Treino antigo',
       objective: 'Objetivo antigo',
       divisions: [
@@ -688,7 +655,6 @@ describe('WorkoutPlanService', () => {
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
       trainerId: trainer.id,
-      memberId: member.id,
       divisions: [
         {
           id: 10,
@@ -733,7 +699,6 @@ describe('WorkoutPlanService', () => {
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
       trainerId: trainer.id,
-      memberId: member.id,
       divisions: [{ id: 10, exercises: [] }],
     });
 
@@ -774,7 +739,6 @@ describe('WorkoutPlanService', () => {
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
       trainerId: 9,
-      memberId: member.id,
       divisions: [],
     });
 
@@ -804,6 +768,141 @@ describe('WorkoutPlanService', () => {
 
     expect(prisma.$transaction).toHaveBeenCalledOnce();
     expect(prisma.workoutDivision.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('atribui o mesmo plano a vários membros do instrutor', async () => {
+    const second = { ...member, id: 14, name: 'Caio' };
+    prisma.user.findUnique
+      .mockResolvedValueOnce(member)
+      .mockResolvedValueOnce(second);
+
+    await service.assign(trainer, 100, { memberId: member.id });
+    await service.assign(trainer, 100, { memberId: second.id });
+
+    expect(
+      prisma.user.update.mock.calls.map(([call]: any) => [
+        call.where.id,
+        call.data.activePlanId,
+      ]),
+    ).toEqual([
+      [member.id, 100],
+      [second.id, 100],
+    ]);
+  });
+
+  it('não deixa admin escrever em plano alheio, mesmo passando da rota', async () => {
+    await expect(
+      service.update({ id: 1, role: Role.admin }, 100, { name: 'X' }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  describe('listagem e detalhe', () => {
+    const row = {
+      id: 100,
+      name: 'Treino A',
+      objective: 'Hipertrofia',
+      trainerId: 3,
+      trainer: { id: 3, name: 'Rafael' },
+      activeFor: [{ id: 12, name: 'Ana', activePlanAssignedAt: null }],
+      _count: { divisions: 1 },
+      createdAt: new Date('2026-11-26T12:00:00.000Z'),
+      updatedAt: new Date('2026-11-26T12:00:00.000Z'),
+      divisions: [
+        {
+          id: 10,
+          planId: 100,
+          name: 'Peito',
+          type: DivisionType.day,
+          order: 1,
+          exercises: [
+            {
+              id: 20,
+              divisionId: 10,
+              name: 'Supino',
+              sets: 4,
+              repetitions: 10,
+              notes: 'Devagar',
+              order: 1,
+            },
+          ],
+        },
+      ],
+    };
+
+    it('trainer lista só os próprios planos e vê só os seus membros', async () => {
+      prisma.workoutPlan.findMany.mockResolvedValue([row]);
+      prisma.workoutPlan.count.mockResolvedValue(21);
+
+      const result = await service.findAll(trainer, {
+        page: 2,
+        pageSize: 10,
+        search: ' peito ',
+      });
+
+      const args = prisma.workoutPlan.findMany.mock.calls[0]?.[0];
+      expect(args).toMatchObject({
+        where: {
+          trainerId: trainer.id,
+          OR: [
+            { name: { contains: 'peito', mode: 'insensitive' } },
+            { objective: { contains: 'peito', mode: 'insensitive' } },
+          ],
+        },
+        skip: 10,
+        take: 10,
+      });
+      expect(args.include.activeFor.where).toEqual({ instructorId: trainer.id });
+      expect(result).toMatchObject({ total: 21, page: 2, pageSize: 10 });
+      expect(result.items[0]).toEqual({
+        id: 100,
+        name: 'Treino A',
+        objective: 'Hipertrofia',
+        trainer: { id: 3, name: 'Rafael' },
+        members: [{ id: 12, name: 'Ana', assignedAt: null }],
+        divisionCount: 1,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      });
+    });
+
+    it('admin lista todos os planos e member é negado', async () => {
+      prisma.workoutPlan.findMany.mockResolvedValue([]);
+      prisma.workoutPlan.count.mockResolvedValue(0);
+
+      await service.findAll({ id: 1, role: Role.admin }, { page: 1, pageSize: 20 });
+      const args = prisma.workoutPlan.findMany.mock.calls[0]?.[0];
+      expect(args.where).toEqual({});
+      expect(args.include.activeFor.where).toEqual({});
+
+      await expect(
+        service.findAll({ id: 12, role: Role.member }, { page: 1, pageSize: 20 }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('detalha o plano com as observações para o criador e o admin', async () => {
+      prisma.workoutPlan.findUnique.mockResolvedValue(row);
+
+      const asTrainer = await service.findOne(trainer, 100);
+      expect(asTrainer.divisions[0]?.exercises[0]?.notes).toBe('Devagar');
+      await expect(
+        service.findOne({ id: 1, role: Role.admin }, 100),
+      ).resolves.toMatchObject({ id: 100 });
+    });
+
+    it('nega o detalhe a outro instrutor e a member, e retorna 404', async () => {
+      prisma.workoutPlan.findUnique.mockResolvedValue(row);
+      await expect(
+        service.findOne({ id: 9, role: Role.trainer }, 100),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.findOne({ id: 12, role: Role.member }, 100),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      prisma.workoutPlan.findUnique.mockResolvedValue(null);
+      await expect(service.findOne(trainer, 999)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
   });
 
   it('restringe a rota de eventos a admin e trainer', () => {
@@ -839,6 +938,7 @@ describe('WorkoutPlanService', () => {
         planId: 100,
         actorId: trainer.id,
         action: PlanChangeAction.assigned,
+        memberId: member.id,
       },
     });
   });
@@ -920,6 +1020,7 @@ describe('WorkoutPlanService', () => {
       planId: 100,
       actorId: trainer.id,
       action: PlanChangeAction.created,
+      memberId: null,
       createdAt: new Date('2026-11-26T12:00:00.000Z'),
     };
     prisma.planChangeEvent.findMany.mockResolvedValue([event]);
@@ -936,6 +1037,7 @@ describe('WorkoutPlanService', () => {
         planId: true,
         actorId: true,
         action: true,
+        memberId: true,
         createdAt: true,
       },
     });
@@ -944,10 +1046,9 @@ describe('WorkoutPlanService', () => {
     });
   });
 
-  it('trainer consulta plano de membro associado', async () => {
+  it('trainer consulta o histórico do plano que criou', async () => {
     await service.listEvents(trainer, 100);
 
-    expect(assertOwnership).toHaveBeenCalledWith(trainer, member);
     expect(prisma.planChangeEvent.findMany).toHaveBeenCalled();
   });
 
@@ -1012,6 +1113,9 @@ describe('WorkoutPlanService (cache)', () => {
       user: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([
+          { id: member.id, instructorId: member.instructorId },
+        ]),
         update: vi.fn(),
       },
       workoutPlan: {
@@ -1047,8 +1151,6 @@ describe('WorkoutPlanService (cache)', () => {
     name: 'Treino A',
     objective: 'Hipertrofia',
     trainerId: trainer.id,
-    memberId: member.id,
-    member,
     divisions: [
       {
         id: 10,
@@ -1141,8 +1243,6 @@ describe('WorkoutPlanService (cache)', () => {
       ...activePlan,
       id: 200,
       name: 'Treino B',
-      memberId: 14,
-      member: secondMember,
     };
 
     prisma.user.findFirst
@@ -1188,7 +1288,6 @@ describe('WorkoutPlanService (cache)', () => {
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 101,
       trainerId: trainer.id,
-      memberId: member.id,
     });
     prisma.user.findUnique.mockResolvedValue({
       ...member,
@@ -1209,7 +1308,7 @@ describe('WorkoutPlanService (cache)', () => {
     await seedCache();
     prisma.workoutPlan.findUnique.mockResolvedValue({
       id: 100,
-      member: { id: member.id, instructorId: trainer.id },
+      trainerId: trainer.id,
     });
     prisma.workoutDivision.count.mockResolvedValue(1);
     prisma.workoutDivision.create.mockResolvedValue({
@@ -1249,6 +1348,43 @@ describe('WorkoutPlanService (cache)', () => {
     });
     expect(await cache.get(memberKey)).toBeUndefined();
     expect(await cache.get(trainerKey)).toBeUndefined();
+  });
+
+  it('invalida todos os membros que compartilham o plano editado', async () => {
+    const prisma = makePrismaMock();
+    const cache = makeMemoryCache();
+    const service = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+      cache,
+      makeConfig(),
+    );
+    prisma.workoutPlan.findUnique.mockResolvedValue(activePlan);
+    prisma.user.findMany.mockResolvedValue([
+      { id: member.id, instructorId: trainer.id },
+      { id: otherMember.id, instructorId: otherTrainer.id },
+    ]);
+    const keys = [
+      currentPlanKey(member.id, Role.member, member.id),
+      currentPlanKey(trainer.id, Role.trainer, member.id),
+      currentPlanKey(otherMember.id, Role.member, otherMember.id),
+      currentPlanKey(otherTrainer.id, Role.trainer, otherMember.id),
+    ];
+    const unrelated = currentPlanKey(50, Role.member, 50);
+    for (const key of [...keys, unrelated]) {
+      await cache.set(key, { id: 100 }, 60_000);
+    }
+
+    await service.update(trainer, 100, { name: 'Novo nome' });
+
+    expect(prisma.user.findMany).toHaveBeenCalledWith({
+      where: { activePlanId: 100 },
+      select: { id: true, instructorId: true },
+    });
+    for (const key of keys) {
+      expect(await cache.get(key)).toBeUndefined();
+    }
+    expect(await cache.get(unrelated)).toEqual({ id: 100 });
   });
 
   it('continua funcionando com fallback para o banco quando Redis falha ou está ausente', async () => {
