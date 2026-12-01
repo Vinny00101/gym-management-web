@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --ignore-scripts \
     && npm rebuild @prisma/engines --foreground-scripts
 
-# Executa migrations e seed; não faz parte da imagem da API.
+# Executa as migrations e cria o primeiro administrador; não faz parte da imagem da API.
 FROM base AS migrate
 RUN apk add --no-cache openssl
 ENV NODE_ENV=production
@@ -48,7 +48,7 @@ COPY package.json prisma.config.ts ./
 COPY prisma ./prisma
 COPY --from=builder /app/dist ./dist
 USER node
-CMD ["npm", "run", "prisma:migrate:deploy"]
+CMD ["sh", "-c", "npm run prisma:migrate:deploy && node dist/scripts/create-admin.js"]
 
 # Os arquivos pertencem ao root e o processo roda como node: a aplicação não
 # consegue alterar o próprio código.

@@ -5,9 +5,6 @@ const validEnv = {
   JWT_SECRET: 'integration-test-secret-with-more-than-32-chars',
   JWT_EXPIRES_IN: '15m',
   REFRESH_TOKEN_EXPIRES_IN: '7d',
-  ADMIN_EMAIL: 'admin@example.com',
-  ADMIN_NAME: 'Administrador',
-  ADMIN_PASSWORD: 'change-me',
 };
 
 describe('config validation', () => {

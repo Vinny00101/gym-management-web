@@ -43,19 +43,6 @@ export const envValidationSchema = Joi.object({
       'string.pattern.base':
         'REFRESH_TOKEN_EXPIRES_IN deve ter o formato 7d ou 60m',
     }),
-  ADMIN_EMAIL: Joi.string().email().required().messages({
-    'any.required': 'ADMIN_EMAIL é obrigatório',
-    'string.empty': 'ADMIN_EMAIL é obrigatório',
-    'string.email': 'ADMIN_EMAIL deve ser um e-mail válido',
-  }),
-  ADMIN_NAME: Joi.string().required().messages({
-    'any.required': 'ADMIN_NAME é obrigatório',
-    'string.empty': 'ADMIN_NAME é obrigatório',
-  }),
-  ADMIN_PASSWORD: Joi.string().required().messages({
-    'any.required': 'ADMIN_PASSWORD é obrigatório',
-    'string.empty': 'ADMIN_PASSWORD é obrigatório',
-  }),
 });
 
 @Module({

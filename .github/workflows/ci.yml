@@ -45,7 +45,7 @@ jobs:
         run: |
           cp .env.example .env
           docker compose --env-file .env -f docker/docker-compose.dev.yml config --quiet
-          docker compose --env-file .env -f docker/docker-compose.prod.yml --profile seed config --quiet
+          docker compose --env-file .env -f docker/docker-compose.prod.yml config --quiet
           rm .env
       # O postinstall executa o prisma generate.
       - run: npm ci
@@ -67,9 +67,6 @@ jobs:
       DATABASE_URL: postgresql://test:test@localhost:5432/test
       JWT_EXPIRES_IN: 15m
       REFRESH_TOKEN_EXPIRES_IN: 7d
-      ADMIN_NAME: Administrador
-      ADMIN_EMAIL: admin@example.com
-      ADMIN_PASSWORD: senha-somente-ci
     steps:
       - uses: actions/checkout@v7
         with:
@@ -126,10 +123,9 @@ jobs:
           secret=$(openssl rand -hex 32)
           echo "::add-mask::$secret"
           sed -i "s|^JWT_SECRET=.*|JWT_SECRET=$secret|" .env
+      # O serviço migrate aplica as migrations e cria o administrador.
       - name: Sobe o ambiente com as imagens recém-criadas
         run: $COMPOSE up -d
-      - name: Cria o administrador
-        run: $COMPOSE --profile seed run --rm seed
 
       - name: Smoke test pelo NGINX
         run: |

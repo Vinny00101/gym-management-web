@@ -16,9 +16,6 @@ const testEnv: Record<string, string> = {
   JWT_SECRET: 'segredo-ficticio-usado-somente-nos-testes',
   JWT_EXPIRES_IN: '15m',
   REFRESH_TOKEN_EXPIRES_IN: '7d',
-  ADMIN_NAME: 'Administrador',
-  ADMIN_EMAIL: 'admin@example.com',
-  ADMIN_PASSWORD: 'senha-ficticia',
 };
 for (const [key, value] of Object.entries(testEnv)) {
   process.env[key] ??= value;

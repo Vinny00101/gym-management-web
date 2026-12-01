@@ -26,7 +26,7 @@ Além das regras de negócio, o projeto foca em requisitos de qualidade: pipelin
 | Segurança | `helmet` e `@nestjs/throttler` |
 | Logs | `nestjs-pino` com request id |
 | Testes | Vitest + supertest |
-| Orquestração | Kubernetes com Traefik (Ingress controller) |
+| Deploy | Docker Compose com NGINX (proxy reverso e balanceador) |
 | Frontend | Vue 3, Vite, TypeScript, Pinia, Vue Router e Axios |
 
 O backend usa ESM: imports relativos terminam em `.js`. O código vive em `modules/` (domínios), `infra/` (infraestrutura) e `shared/` (regras comuns); as rotas ficam em `/api/v1`.
@@ -60,7 +60,7 @@ docker/     Compose de desenvolvimento, deploy e configuração do NGINX
    cd backend
    npm install
    npm run prisma:migrate
-   npm run prisma:seed
+   npm run admin:create
    npm run start:dev
    ```
 
@@ -112,23 +112,19 @@ Pré-requisitos: Docker com Compose v2 e a porta 80 livre (ou outra, definida em
    docker compose --env-file .env -f docker/docker-compose.prod.yml pull
    ```
 
-3. Opcional: crie o primeiro administrador. As migrations sobem automaticamente antes da API.
-
-   ```bash
-   docker compose --env-file .env -f docker/docker-compose.prod.yml --profile seed run --rm seed
-   ```
-
-4. Suba o ambiente:
+3. Suba o ambiente. O serviço `migrate` aplica as migrations e cria o primeiro administrador com os `ADMIN_*` do `.env`, antes de a API iniciar:
 
    ```bash
    docker compose --env-file .env -f docker/docker-compose.prod.yml up -d
    ```
 
-5. Verifique se os containers estão `healthy`. O `/api/health` só responde dentro da rede do Docker, e o Swagger fica desligado em produção:
+4. Verifique se os containers estão `healthy`. O `/api/health` só responde dentro da rede do Docker, e o Swagger fica desligado em produção:
 
    ```bash
    docker compose --env-file .env -f docker/docker-compose.prod.yml ps
    ```
+
+Se já existir um administrador, nada é alterado: mudar `ADMIN_PASSWORD` depois não troca a senha. Se a API não subir, veja o motivo com `docker compose --env-file .env -f docker/docker-compose.prod.yml logs migrate`.
 
 Para usar ou voltar a uma versão específica, defina `IMAGE_TAG` no `.env` (por exemplo, `sha-abc1234` ou `1.2.3`) e repita o `pull` e o `up`.
 
@@ -149,8 +145,7 @@ A `main` publica `latest` e `sha-<commit>`; uma tag `v1.2.3` publica `1.2.3` e `
 
 - Access token de 15 min em memória; refresh token em cookie `httpOnly`, com apenas o hash no banco.
 - Rotas em `/api/v1`; health check em `/api/health` e Swagger em `/api/docs`.
-- Desenvolvimento com Docker Compose; produção em Kubernetes com Traefik e duas réplicas da API, sem afinidade de sessão.
-- Primeiro administrador criado por `npm run prisma:seed`, com credenciais do `.env`.
+- Primeiro administrador criado pelo script `src/scripts/create-admin.ts`: automático no deploy e `npm run admin:create` em desenvolvimento.
 - Erros e logs seguem um formato único, com request id.
 - Deploy com Docker Compose: NGINX na borda (proxy reverso e load balancer), API em duas réplicas, Postgres e Redis. Quando o frontend estiver pronto, o mesmo NGINX serve o conteúdo estático.
 
