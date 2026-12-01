@@ -1,10 +1,23 @@
 <!DOCTYPE html>
-<html lang="">
+<html lang="pt-BR">
   <head>
     <meta charset="UTF-8">
-    <!-- <link rel="icon" href="/favicon.ico"> -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Vite App</title>
+    <meta name="theme-color" content="#17191c">
+    <meta name="color-scheme" content="dark light">
+    <script>
+      // Aplica o tema antes da primeira pintura, para a página não piscar.
+      (function () {
+        var theme = null
+        try { theme = localStorage.getItem('constancyfit-theme') } catch (e) {}
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        }
+        document.documentElement.dataset.theme = theme
+      })()
+    </script>
+    <title>Constancyfit</title>
   </head>
   <body>
     <div id="app"></div>

@@ -9,14 +9,14 @@ Voltar para o [README](../README.md).
 | Papel | O que faz no sistema |
 | --- | --- |
 | admin | Cadastra membros e instrutores, altera a situação dos membros, associa instrutores e consulta os indicadores da academia |
-| trainer | Cria e edita planos de treino dos membros associados a ele e acompanha a frequência desses membros |
+| trainer | Cria planos de treino, compartilha-os com os membros associados a ele e acompanha a frequência desses membros |
 | member | Consulta o próprio treino atual, faz check-in e vê o próprio histórico de frequência |
 
 ### Fluxo principal
 
 1. O administrador cadastra um membro.
 2. O administrador associa um instrutor ao membro.
-3. O instrutor cria um plano de treino personalizado para o membro.
+3. O instrutor cria um plano de treino e o atribui ao membro; o mesmo plano pode ser compartilhado com outros.
 4. O membro faz check-in ao chegar na academia.
 5. O sistema registra a frequência e acompanha a assiduidade do membro.
 6. O administrador consulta indicadores de uso da academia.
@@ -25,7 +25,7 @@ Voltar para o [README](../README.md).
 
 **Gestão de membros.** Cadastro e gerenciamento de membros, associação com instrutor, situação do membro (ativo, inativo ou suspenso), consulta do histórico de frequência e visualização do treino atual.
 
-**Gestão de treinos.** O instrutor cria planos de treino divididos por dias ou grupos musculares, com exercícios, séries e repetições, e atribui o plano ao membro. O histórico de alterações dos planos fica como funcionalidade opcional.
+**Gestão de treinos.** O instrutor cria planos de treino divididos por dias ou grupos musculares, com exercícios, séries e repetições, e atribui o plano a um ou mais membros. O histórico de alterações dos planos fica como funcionalidade opcional.
 
 **Controle de frequência.** Registro de entrada por check-in, histórico de visitas, frequência diária e mensal, identificação de membros sem frequência recente e relatório dos horários de maior movimento.
 
@@ -46,8 +46,8 @@ Os requisitos se dividem em três tabelas: funcionais (RF), não funcionais (RNF
 | RF07 | Consultar próprio perfil | O membro consulta os próprios dados e o instrutor responsável | member | Média |
 | RF08 | Criar plano de treino | O instrutor cria um plano com nome, objetivo e divisões (por dia ou grupo muscular) | trainer | Alta |
 | RF09 | Adicionar exercícios ao plano | Incluir exercícios em cada divisão do plano, com séries e repetições | trainer | Alta |
-| RF10 | Atribuir plano ao membro | Definir o plano como treino atual de um membro associado ao instrutor | trainer | Alta |
-| RF11 | Editar plano de treino | Alterar divisões e exercícios de um plano existente | trainer | Média |
+| RF10 | Atribuir plano ao membro | Definir o plano como treino atual de um ou mais membros associados ao instrutor | trainer | Alta |
+| RF11 | Editar plano de treino | Alterar divisões e exercícios de um plano existente; a mudança vale para todos os membros que o usam | trainer | Média |
 | RF12 | Consultar treino atual | Ver o plano de treino ativo de um membro | member, trainer | Alta |
 | RF13 | Registrar check-in | Registrar a entrada do membro na academia com data e hora | member, admin | Alta |
 | RF14 | Consultar histórico de check-ins | Ver as visitas de um membro por período; o membro vê só as próprias e o instrutor só as dos seus membros | Todos | Alta |
@@ -55,6 +55,7 @@ Os requisitos se dividem em três tabelas: funcionais (RF), não funcionais (RNF
 | RF16 | Listar membros sem frequência | Listar membros ativos sem check-in recente | admin, trainer | Média |
 | RF17 | Relatório de horários de pico | Quantidade de check-ins por faixa de horário | admin | Média |
 | RF18 | Histórico de alterações do plano | Registrar quem alterou um plano e quando | trainer, admin | Baixa (opcional) |
+| RF19 | Consultar planos | Listar e abrir os planos de treino, inclusive os sem membro; o instrutor vê os que criou | trainer, admin | Média |
 
 ### Requisitos não funcionais
 
@@ -86,7 +87,7 @@ Os requisitos se dividem em três tabelas: funcionais (RF), não funcionais (RNF
 | RD03 | Cada membro pode fazer no máximo um check-in por dia | RF13 |
 | RD04 | Um membro ativo sem check-in há mais de 30 dias aparece na lista de membros sem frequência. A situação dele só muda se o administrador alterar | RF16 |
 | RD05 | Cada membro tem no máximo um instrutor responsável por vez | RF06 |
-| RD06 | O instrutor só cria, edita e atribui treinos para membros associados a ele | RF08, RF10, RF11 |
+| RD06 | O plano pertence ao instrutor que o criou: só ele edita e atribui, e apenas a membros associados a ele | RF08, RF10, RF11, RF19 |
 | RD07 | Cada membro tem no máximo um plano de treino ativo. Atribuir um novo plano desativa o anterior, que continua guardado | RF10, RF12 |
 | RD08 | Um plano tem pelo menos uma divisão, e cada exercício tem séries e repetições maiores que zero | RF08, RF09 |
 | RD09 | Apenas o administrador cadastra membros e altera a situação deles | RF03, RF05 |

@@ -66,6 +66,16 @@ docker/     Compose de desenvolvimento, deploy e configuração do NGINX
 
 API em `http://localhost:3000`, Swagger em `/api/docs` e health check em `/api/health`.
 
+**Frontend:** em outro terminal, inicie o frontend:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Abre em `http://localhost:5173`. O Vite encaminha `/api` para a API local; para usar outro endereço, defina `API_PROXY_TARGET`.
+
 ### Listagem da equipe
 
 Administradores podem consultar administradores e instrutores cadastrados:

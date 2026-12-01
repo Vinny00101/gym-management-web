@@ -7,6 +7,7 @@ import {
   Patch,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import { Role } from '../../generated/prisma/enums.js';
 import { Roles } from '../../shared/identity/decorators/roles.decorator.js';
@@ -29,6 +30,11 @@ import { CreateDivisionPlanDto } from './dto/create-divisionplan.dto.js';
 import { CreateExerciseDto } from './dto/create-exercise.dto.js';
 import { AssignPlanDto } from './dto/assign-plan.dto.js';
 import { UpdateWorkoutPlanDto } from './dto/update-workout-plan.dto.js';
+import { ListWorkoutPlansQueryDto } from './dto/list-workout-plans-query.dto.js';
+import {
+  WorkoutPlanDetailResponseDto,
+  WorkoutPlansResponseDto,
+} from './dto/workout-plan-response.dto.js';
 import { WorkoutPlanEventsResponseDto } from './dto/plan-change-event-response.dto.js';
 
 @ApiTags('workout-plans')
@@ -42,7 +48,7 @@ export class WorkoutPlanController {
   @Roles(Role.trainer)
   @ApiOperation({
     summary: 'Criar plano de treino',
-    description: 'Acesso: trainer. O membro deve estar associado ao instrutor.',
+    description: 'Acesso: trainer. O plano nasce sem membros; use assign para cada membro.',
   })
   @ApiCreatedResponse({
     description: 'Plano de treino criado.',
@@ -52,7 +58,6 @@ export class WorkoutPlanController {
         name: 'Treino A',
         objective: 'Hipertrofia',
         trainerId: 2,
-        memberId: 12,
         divisions: [
           {
             id: 10,
@@ -69,10 +74,7 @@ export class WorkoutPlanController {
     description: '400 BAD_REQUEST: dados do plano inválidos.',
   })
   @ApiForbiddenResponse({
-    description: '403 FORBIDDEN: membro não associado ao instrutor.',
-  })
-  @ApiNotFoundResponse({
-    description: '404 NOT_FOUND: membro não encontrado.',
+    description: '403 FORBIDDEN: apenas instrutores.',
   })
   create(
     @CurrentUser() user: AuthenticatedUser,
@@ -81,13 +83,61 @@ export class WorkoutPlanController {
     return this.workoutPlanService.create(user, body);
   }
 
+  @Get()
+  @Roles(Role.admin, Role.trainer)
+  @ApiOperation({
+    summary: 'Listar planos de treino',
+    description:
+      'Acesso: admin (todos) ou trainer (planos que criou), incluindo os que não estão com nenhum membro.',
+  })
+  @ApiOkResponse({
+    description: 'Lista paginada, do plano mais recente para o mais antigo.',
+    type: WorkoutPlansResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: '400 BAD_REQUEST: filtros inválidos.',
+  })
+  @ApiForbiddenResponse({
+    description: '403 FORBIDDEN: apenas admin e trainer.',
+  })
+  findAll(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListWorkoutPlansQueryDto,
+  ) {
+    return this.workoutPlanService.findAll(user, query);
+  }
+
+  @Get(':planId')
+  @Roles(Role.admin, Role.trainer)
+  @ApiParam({ name: 'planId', type: Number })
+  @ApiOperation({
+    summary: 'Consultar plano de treino',
+    description: 'Acesso: admin (qualquer plano) ou trainer que criou o plano.',
+  })
+  @ApiOkResponse({
+    description: 'Plano com divisões, exercícios e membros que o usam.',
+    type: WorkoutPlanDetailResponseDto,
+  })
+  @ApiForbiddenResponse({
+    description: '403 FORBIDDEN: plano de outro instrutor ou member.',
+  })
+  @ApiNotFoundResponse({
+    description: '404 NOT_FOUND: plano não encontrado.',
+  })
+  findOne(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('planId', ParseIntParamPipe) planId: number,
+  ) {
+    return this.workoutPlanService.findOne(user, planId);
+  }
+
   @Get(':planId/events')
   @Roles(Role.admin, Role.trainer)
   @ApiParam({ name: 'planId', type: Number })
   @ApiOperation({
     summary: 'Consultar histórico de alterações do plano',
     description:
-      'Acesso: admin (qualquer plano) ou trainer responsável pelo membro do plano. Member recebe 403. O histórico é somente leitura.',
+      'Acesso: admin (qualquer plano) ou trainer que criou o plano. Member recebe 403. O histórico é somente leitura.',
   })
   @ApiOkResponse({
     description: 'Eventos de alteração do plano em ordem cronológica.',
@@ -112,7 +162,7 @@ export class WorkoutPlanController {
   @ApiParam({ name: 'planId', type: Number })
   @ApiOperation({
     summary: 'Atribuir plano ao membro',
-    description: 'Acesso: trainer responsável pelo membro do plano.',
+    description: 'Acesso: trainer que criou o plano e é responsável pelo membro. O mesmo plano pode ser atribuído a vários membros.',
   })
   @ApiOkResponse({
     description: 'Plano atribuído ao membro.',
@@ -156,7 +206,6 @@ export class WorkoutPlanController {
         name: 'Treino A atualizado',
         objective: 'Hipertrofia',
         trainerId: 2,
-        memberId: 12,
         divisions: [
           {
             id: 10,
@@ -201,7 +250,7 @@ export class WorkoutPlanController {
   @ApiParam({ name: 'planId', type: Number })
   @ApiOperation({
     summary: 'Adicionar divisão ao plano',
-    description: 'Acesso: trainer responsável pelo membro do plano.',
+    description: 'Acesso: trainer que criou o plano.',
   })
   @ApiCreatedResponse({
     description: 'Divisão criada no plano de treino.',
@@ -239,7 +288,7 @@ export class WorkoutPlanController {
   @ApiParam({ name: 'divisionId', type: Number })
   @ApiOperation({
     summary: 'Adicionar exercício à divisão',
-    description: 'Acesso: trainer responsável pelo membro do plano.',
+    description: 'Acesso: trainer que criou o plano.',
   })
   @ApiCreatedResponse({
     description: 'Exercício criado na divisão.',

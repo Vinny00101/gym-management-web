@@ -33,13 +33,17 @@ import { CreateDivisionPlanDto } from './dto/create-divisionplan.dto.js';
 import { CreateExerciseDto } from './dto/create-exercise.dto.js';
 import { AssignPlanDto } from './dto/assign-plan.dto.js';
 import { UpdateWorkoutPlanDto } from './dto/update-workout-plan.dto.js';
+import type { ListWorkoutPlansQueryDto } from './dto/list-workout-plans-query.dto.js';
+import type {
+  WorkoutPlanDetailResponseDto,
+  WorkoutPlansResponseDto,
+} from './dto/workout-plan-response.dto.js';
 
 export type WorkoutPlanResponse = {
   id: number;
   name: string;
   objective: string;
   trainerId: number;
-  memberId: number;
   divisions: {
     id: number;
     planId: number;
@@ -57,6 +61,7 @@ export type WorkoutPlanEventsResponse = {
     planId: number;
     actorId: number;
     action: PlanChangeAction;
+    memberId: number | null;
     createdAt: Date;
   }[];
   total: number;
@@ -125,24 +130,12 @@ export class WorkoutPlanService {
       throw new BadRequestException(validationErrors);
     }
 
-    const member = await this.prisma.user.findUnique({
-      where: { id: body.memberId },
-      select: { id: true, name: true, instructorId: true, passwordHash: false },
-    });
-
-    if (!member) {
-      throw new NotFoundException('Não foi encontrado um membro');
-    }
-
-    this.ownership.assertCanAccessMember(user, member);
-
     return this.prisma.$transaction(async (tx) => {
       const plan = await tx.workoutPlan.create({
         data: {
           name: body.name.trim(),
           objective: body.objective?.trim() ?? '',
           trainerId: user.id,
-          memberId: body.memberId,
           divisions: {
             create: body.divisions.map((division, index) => ({
               name: division.name.trim(),
@@ -160,6 +153,91 @@ export class WorkoutPlanService {
     });
   }
 
+  /** RF19: planos do instrutor, inclusive os sem membro; admin vê todos. */
+  async findAll(
+    user: AuthenticatedUser,
+    query: ListWorkoutPlansQueryDto,
+  ): Promise<WorkoutPlansResponseDto> {
+    if (user.role !== Role.admin && user.role !== Role.trainer) {
+      throw new ForbiddenException('Acesso negado.');
+    }
+
+    const search = query.search?.trim();
+    const where: Prisma.WorkoutPlanWhereInput = {
+      ...(user.role === Role.trainer ? { trainerId: user.id } : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' } },
+              { objective: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [plans, total] = await this.prisma.$transaction([
+      this.prisma.workoutPlan.findMany({
+        where,
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: this.summaryInclude(user),
+      }),
+      this.prisma.workoutPlan.count({ where }),
+    ]);
+
+    return {
+      items: plans.map((plan) => this.toSummary(plan)),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+    };
+  }
+
+  async findOne(
+    user: AuthenticatedUser,
+    planId: number,
+  ): Promise<WorkoutPlanDetailResponseDto> {
+    if (user.role !== Role.admin && user.role !== Role.trainer) {
+      throw new ForbiddenException('Acesso negado.');
+    }
+
+    const plan = await this.prisma.workoutPlan.findUnique({
+      where: { id: planId },
+      include: {
+        ...this.summaryInclude(user),
+        divisions: {
+          orderBy: [{ order: 'asc' }, { id: 'asc' }],
+          include: { exercises: { orderBy: [{ order: 'asc' }, { id: 'asc' }] } },
+        },
+      },
+    });
+
+    if (!plan) {
+      throw new NotFoundException('Plano de treino não encontrado');
+    }
+
+    if (user.role !== Role.admin) this.assertPlanOwner(user, plan);
+
+    return {
+      ...this.toSummary(plan),
+      divisions: plan.divisions.map((division) => ({
+        id: division.id,
+        name: division.name,
+        type: division.type,
+        order: division.order,
+        exercises: division.exercises.map((exercise) => ({
+          id: exercise.id,
+          name: exercise.name,
+          sets: exercise.sets,
+          repetitions: exercise.repetitions,
+          notes: exercise.notes,
+          order: exercise.order,
+        })),
+      })),
+    };
+  }
+
   async assign(
     user: AuthenticatedUser,
     planId: number,
@@ -173,18 +251,14 @@ export class WorkoutPlanService {
       await this.prisma.$transaction(async (tx) => {
         const plan = await tx.workoutPlan.findUnique({
           where: { id: planId },
-          select: { id: true, trainerId: true, memberId: true },
+          select: { id: true, trainerId: true },
         });
 
         if (!plan) {
           throw new NotFoundException('Plano de treino não encontrado');
         }
 
-        if (plan.trainerId !== user.id || plan.memberId !== body.memberId) {
-          throw new ForbiddenException(
-            'Você não pode atribuir este plano a este membro.',
-          );
-        }
+        this.assertPlanOwner(user, plan);
 
         const member = await tx.user.findUnique({
           where: { id: body.memberId },
@@ -215,6 +289,7 @@ export class WorkoutPlanService {
             plan.id,
             user.id,
             PlanChangeAction.assigned,
+            member.id,
           );
         }
 
@@ -328,12 +403,11 @@ export class WorkoutPlanService {
     planId: number,
     body: UpdateWorkoutPlanDto,
   ) {
-    const { updatedPlan, memberId, instructorId, hasChanges } =
+    const { updatedPlan, members, hasChanges } =
       await this.prisma.$transaction(async (tx) => {
         const plan = await tx.workoutPlan.findUnique({
           where: { id: planId },
           include: {
-            member: { select: { id: true, instructorId: true } },
             divisions: { include: { exercises: true } },
           },
         });
@@ -342,11 +416,7 @@ export class WorkoutPlanService {
           throw new NotFoundException('Plano de treino não encontrado');
         }
 
-      if (plan.trainerId !== user.id) {
-        throw new ForbiddenException(
-          'Você não pode editar um plano de outro instrutor.',
-        );
-      }
+      this.assertPlanOwner(user, plan);
 
       const errors: string[] = [];
       if (body.name !== undefined && body.name.trim().length === 0) {
@@ -566,18 +636,13 @@ export class WorkoutPlanService {
 
       return {
         updatedPlan,
-        memberId: updatedPlan.memberId ?? plan.memberId,
-        instructorId: plan.member?.instructorId ?? user.id,
+        members: hasChanges ? await this.findPlanMembers(tx, planId) : [],
         hasChanges,
       };
     });
 
     if (hasChanges) {
-      await safeCacheDel(
-        this.cache,
-        currentPlanInvalidationKeys(memberId, [instructorId, user.id]),
-        this.logger,
-      );
+      await this.invalidateMembers(members, user.id);
     }
 
     return updatedPlan;
@@ -605,19 +670,16 @@ export class WorkoutPlanService {
       throw new BadRequestException(validationErrors);
     }
 
-    const { division, memberId, instructorId } =
+    const { division, members } =
       await this.prisma.$transaction(async (tx) => {
         const plan = await tx.workoutPlan.findUnique({
           where: { id: planId },
-          select: {
-            id: true,
-            member: { select: { id: true, instructorId: true } },
-          },
+          select: { id: true, trainerId: true },
         });
         if (!plan) {
           throw new NotFoundException('Plano de treino não encontrado');
         }
-        this.ownership.assertCanAccessMember(user, plan.member);
+        this.assertPlanOwner(user, plan);
 
         const divisionCount = await tx.workoutDivision.count({
           where: { planId },
@@ -641,16 +703,11 @@ export class WorkoutPlanService {
 
         return {
           division: created,
-          memberId: plan.member.id,
-          instructorId: plan.member.instructorId,
+          members: await this.findPlanMembers(tx, planId),
         };
       });
 
-    await safeCacheDel(
-      this.cache,
-      currentPlanInvalidationKeys(memberId, [instructorId, user.id]),
-      this.logger,
-    );
+    await this.invalidateMembers(members, user.id);
 
     return division;
   }
@@ -681,19 +738,16 @@ export class WorkoutPlanService {
       throw new BadRequestException(validationErrors);
     }
 
-    const { exercise, memberId, instructorId } =
+    const { exercise, members } =
       await this.prisma.$transaction(async (tx) => {
         const plan = await tx.workoutPlan.findUnique({
           where: { id: planId },
-          select: {
-            id: true,
-            member: { select: { id: true, instructorId: true } },
-          },
+          select: { id: true, trainerId: true },
         });
         if (!plan) {
           throw new NotFoundException('Plano de treino não encontrado');
         }
-        this.ownership.assertCanAccessMember(user, plan.member);
+        this.assertPlanOwner(user, plan);
 
         const division = await tx.workoutDivision.findUnique({
           where: { id: divisionId },
@@ -729,16 +783,11 @@ export class WorkoutPlanService {
 
         return {
           exercise: created,
-          memberId: plan.member.id,
-          instructorId: plan.member.instructorId,
+          members: await this.findPlanMembers(tx, planId),
         };
       });
 
-    await safeCacheDel(
-      this.cache,
-      currentPlanInvalidationKeys(memberId, [instructorId, user.id]),
-      this.logger,
-    );
+    await this.invalidateMembers(members, user.id);
 
     return exercise;
   }
@@ -747,7 +796,7 @@ export class WorkoutPlanService {
    * RF18: histórico somente leitura das alterações do plano.
    *
    * A posse é checada no plano antes da consulta: admin vê qualquer plano e
-   * trainer apenas planos de membros associados a ele. Member é negado aqui
+   * trainer apenas os planos que criou. Member é negado aqui
    * além da restrição de rota, para manter a regra também no service.
    */
   async listEvents(
@@ -760,17 +809,14 @@ export class WorkoutPlanService {
 
     const plan = await this.prisma.workoutPlan.findUnique({
       where: { id: planId },
-      select: {
-        id: true,
-        member: { select: { id: true, instructorId: true } },
-      },
+      select: { id: true, trainerId: true },
     });
 
     if (!plan) {
       throw new NotFoundException('Plano de treino não encontrado');
     }
 
-    this.ownership.assertCanAccessMember(user, plan.member);
+    if (user.role !== Role.admin) this.assertPlanOwner(user, plan);
 
     const [items, total] = await this.prisma.$transaction([
       this.prisma.planChangeEvent.findMany({
@@ -781,6 +827,7 @@ export class WorkoutPlanService {
           planId: true,
           actorId: true,
           action: true,
+          memberId: true,
           createdAt: true,
         },
       }),
@@ -796,10 +843,92 @@ export class WorkoutPlanService {
     planId: number,
     actorId: number,
     action: PlanChangeAction,
+    memberId?: number,
   ): Promise<void> {
     await tx.planChangeEvent.create({
-      data: { planId, actorId, action },
+      data: {
+        planId,
+        actorId,
+        action,
+        ...(memberId !== undefined ? { memberId } : {}),
+      },
     });
+  }
+
+  /**
+   * RD06: o plano é do instrutor que o criou. Como a edição reflete em todos os
+   * membros que o usam, ser responsável por um deles não basta para alterá-lo.
+   */
+  private assertPlanOwner(
+    user: AuthenticatedUser,
+    plan: { trainerId: number },
+  ): void {
+    if (plan.trainerId !== user.id) {
+      throw new ForbiddenException('Este plano pertence a outro instrutor.');
+    }
+  }
+
+  /** Membros que têm o plano como treino atual. */
+  private findPlanMembers(
+    tx: Prisma.TransactionClient,
+    planId: number,
+  ): Promise<{ id: number; instructorId: number | null }[]> {
+    return tx.user.findMany({
+      where: { activePlanId: planId },
+      select: { id: true, instructorId: true },
+    });
+  }
+
+  /** RNF11: o plano é compartilhado, então invalida o cache de cada membro. */
+  private async invalidateMembers(
+    members: { id: number; instructorId: number | null }[],
+    actorId: number,
+  ): Promise<void> {
+    await safeCacheDel(
+      this.cache,
+      members.flatMap((member) =>
+        currentPlanInvalidationKeys(member.id, [member.instructorId, actorId]),
+      ),
+      this.logger,
+    );
+  }
+
+  /**
+   * Campos comuns da listagem e do detalhe. O trainer só enxerga os membros
+   * associados a ele, mesmo que o plano ainda esteja com alguém que trocou de
+   * instrutor (RNF07).
+   */
+  private summaryInclude(user: AuthenticatedUser) {
+    return {
+      trainer: { select: { id: true, name: true } },
+      activeFor: {
+        where: user.role === Role.trainer ? { instructorId: user.id } : {},
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        select: { id: true, name: true, activePlanAssignedAt: true },
+      },
+      _count: { select: { divisions: true } },
+    } satisfies Prisma.WorkoutPlanInclude;
+  }
+
+  private toSummary(
+    plan: Prisma.WorkoutPlanGetPayload<{
+      include: ReturnType<WorkoutPlanService['summaryInclude']>;
+    }>,
+  ) {
+    return {
+      id: plan.id,
+      name: plan.name,
+      objective: plan.objective,
+      trainer: plan.trainer,
+      members: plan.activeFor.map((member) => ({
+        id: member.id,
+        name: member.name,
+        assignedAt: member.activePlanAssignedAt,
+      })),
+      divisionCount: plan._count.divisions,
+      createdAt: plan.createdAt,
+      updatedAt: plan.updatedAt,
+    };
   }
 
   private getWorkoutPlanCacheTtlMs(): number {

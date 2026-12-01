@@ -134,7 +134,6 @@ describe('Cache do treino atual (e2e)', () => {
       name: 'Treino Ana',
       objective: 'Hipertrofia',
       trainerId: 2,
-      memberId: 10,
       divisions: [
         {
           id: 1001,
@@ -161,7 +160,6 @@ describe('Cache do treino atual (e2e)', () => {
       name: 'Treino Bruno',
       objective: 'Resistência',
       trainerId: 3,
-      memberId: 11,
       divisions: [
         {
           id: 1002,
@@ -195,6 +193,11 @@ describe('Cache do treino atual (e2e)', () => {
         if (!user || (where.role && user.role !== where.role)) return null;
         return pickSelect(user, select);
       }),
+      findMany: vi.fn(async ({ where }: any) =>
+        [...users.values()].filter(
+          (user) => user.activePlanId === where.activePlanId,
+        ),
+      ),
       update: vi.fn(async ({ where, data, select }: any) => {
         const user = users.get(where.id);
         if (!user) return null;
@@ -213,27 +216,11 @@ describe('Cache do treino atual (e2e)', () => {
       }),
     },
     workoutPlan: {
-      findUnique: vi.fn(async ({ where, include, select }: any) => {
+      findUnique: vi.fn(async ({ where, select }: any) => {
         const plan = plans.get(where.id);
         if (!plan) return null;
         if (select) {
-          const out = pickSelect(plan, select);
-          if (select.member) {
-            const member = users.get(plan.memberId);
-            out.member = member
-              ? { id: member.id, instructorId: member.instructorId }
-              : null;
-          }
-          return out;
-        }
-        if (include?.member) {
-          const member = users.get(plan.memberId);
-          return {
-            ...plan,
-            member: member
-              ? { id: member.id, instructorId: member.instructorId }
-              : null,
-          };
+          return pickSelect(plan, select);
         }
         return plan;
       }),

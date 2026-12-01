@@ -19,6 +19,14 @@ export class PlanChangeEventResponseDto {
   action: PlanChangeAction;
 
   @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 12,
+    description: 'Membro que recebeu o plano; nulo fora de "assigned".',
+  })
+  memberId: number | null;
+
+  @ApiProperty({
     type: String,
     format: 'date-time',
     example: '2026-11-30T12:00:00.000Z',
