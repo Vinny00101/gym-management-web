@@ -34,11 +34,7 @@ services:
     restart: unless-stopped
 
   api:
-    build:
-      context: ../backend
-      dockerfile: Dockerfile
-      target: production
-    image: gym-management-api:${IMAGE_TAG:-latest}
+    image: ghcr.io/vinny00101/gym-management-api:${IMAGE_TAG:-latest}
     deploy:
       replicas: ${API_REPLICAS:-2}
     env_file:
@@ -67,11 +63,7 @@ services:
     restart: unless-stopped
 
   migrate:
-    build:
-      context: ../backend
-      dockerfile: Dockerfile
-      target: migrate
-    image: gym-management-api-migrate:${IMAGE_TAG:-latest}
+    image: ghcr.io/vinny00101/gym-management-api-migrate:${IMAGE_TAG:-latest}
     env_file:
       - ../.env
     environment: *api-env
@@ -84,11 +76,7 @@ services:
     restart: "no"
 
   seed:
-    build:
-      context: ../backend
-      dockerfile: Dockerfile
-      target: migrate
-    image: gym-management-api-migrate:${IMAGE_TAG:-latest}
+    image: ghcr.io/vinny00101/gym-management-api-migrate:${IMAGE_TAG:-latest}
     profiles:
       - seed
     env_file:

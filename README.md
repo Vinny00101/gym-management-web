@@ -85,25 +85,44 @@ Pré-requisitos: Docker com Compose v2 e a porta 80 livre (ou outra, definida em
    cp .env.example .env
    ```
 
-2. Opcional: crie o primeiro administrador. As migrations sobem automaticamente antes da API.
+2. Baixe as imagens da API, publicadas pela CI no GitHub Packages:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml pull
+   ```
+
+3. Opcional: crie o primeiro administrador. As migrations sobem automaticamente antes da API.
 
    ```bash
    docker compose --env-file .env -f docker/docker-compose.prod.yml --profile seed run --rm seed
    ```
 
-3. Suba o ambiente:
+4. Suba o ambiente:
 
    ```bash
-   docker compose --env-file .env -f docker/docker-compose.prod.yml up -d --build
+   docker compose --env-file .env -f docker/docker-compose.prod.yml up -d
    ```
 
-4. Verifique se os containers estão `healthy`. O `/api/health` só responde dentro da rede do Docker, e o Swagger fica desligado em produção:
+5. Verifique se os containers estão `healthy`. O `/api/health` só responde dentro da rede do Docker, e o Swagger fica desligado em produção:
 
    ```bash
    docker compose --env-file .env -f docker/docker-compose.prod.yml ps
    ```
 
+Para usar ou voltar a uma versão específica, defina `IMAGE_TAG` no `.env` (por exemplo, `sha-abc1234` ou `1.2.3`) e repita o `pull` e o `up`.
+
 Acesse por `localhost`: o cookie do refresh token é `Secure` e, sem HTTPS, os navegadores só o aceitam nesse endereço (o Safari, nem nele). Quando o frontend estiver pronto, o mesmo NGINX serve os arquivos estáticos em `/`.
+
+## CI
+
+O workflow `.github/workflows/ci.yml` roda em PRs e na `main`, e cada etapa depende da anterior:
+
+1. Validação do Compose, lint, testes unitários e build.
+2. Testes e2e.
+3. Build das imagens e smoke test com o Compose de produção.
+4. Publicação no GitHub Packages, apenas na `main` e em tags `v*.*.*`.
+
+A `main` publica `latest` e `sha-<commit>`; uma tag `v1.2.3` publica `1.2.3` e `sha-<commit>`.
 
 ## Decisões principais
 

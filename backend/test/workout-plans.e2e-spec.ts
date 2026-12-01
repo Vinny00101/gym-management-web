@@ -458,7 +458,7 @@ describe('Workout plans (e2e)', () => {
 
     expect(response.body.code).toBe('BAD_REQUEST');
     expect(response.body.details).toEqual(
-      expect.arrayContaining([expect.stringContaining('divisions')]),
+      expect.arrayContaining([expect.stringContaining('divisões')]),
     );
     expect(prismaMock.workoutPlan.create).not.toHaveBeenCalled();
   });
