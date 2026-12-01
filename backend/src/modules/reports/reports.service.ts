@@ -1,10 +1,18 @@
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
+  Logger,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Cache } from 'cache-manager';
 import { Prisma } from '../../generated/prisma/client.js';
 import { Role, UserStatus } from '../../generated/prisma/enums.js';
+import { adminIndicatorsKey } from '../../infra/cache/cache-keys.js';
+import { safeCacheGet, safeCacheSet } from '../../infra/cache/cache-ops.js';
 import { PrismaService } from '../../infra/database/prisma.service.js';
 import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
 import { getSaoPauloLocalDate } from '../check-ins/check-ins.service.js';
@@ -24,6 +32,9 @@ const DEFAULT_RANGE_DAYS = 30;
 /** RD04: membro sem check-in há mais de 30 dias. */
 const INACTIVE_DAYS = 30;
 
+/** RNF11: indicadores em cache por 300 segundos (5 minutos). */
+const DEFAULT_INDICATORS_CACHE_TTL_MS = 300_000;
+
 function parseLocalDate(value: string): Date {
   return new Date(`${value}T00:00:00.000Z`);
 }
@@ -34,10 +45,50 @@ function formatLocalDate(date: Date): string {
 
 @Injectable()
 export class ReportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(ReportsService.name);
 
-  async frequency(query: FrequencyQueryDto): Promise<FrequencyResponseDto> {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    @Inject(CACHE_MANAGER)
+    private readonly cache?: Cache,
+    @Optional()
+    private readonly configService?: ConfigService,
+  ) {}
+
+  async frequency(
+    query: FrequencyQueryDto,
+    user?: AuthenticatedUser,
+  ): Promise<FrequencyResponseDto> {
+    if (user && user.role !== Role.admin) {
+      throw new ForbiddenException('Acesso negado.');
+    }
+
     const localDateFilter = this.getLocalDateRange(query);
+    const from =
+      query.from ??
+      (localDateFilter.gte instanceof Date
+        ? formatLocalDate(localDateFilter.gte)
+        : undefined);
+    const to =
+      query.to ??
+      (localDateFilter.lte instanceof Date
+        ? formatLocalDate(localDateFilter.lte)
+        : undefined);
+    const key = adminIndicatorsKey(
+      user?.id ?? 0,
+      user?.role ?? Role.admin,
+      { report: 'frequency', from, to },
+    );
+
+    const cached = await safeCacheGet<FrequencyResponseDto>(
+      this.cache,
+      key,
+      this.logger,
+    );
+    if (cached) {
+      return cached;
+    }
 
     // A agregação por dia acontece no banco. Como o Prisma não agrupa por mês,
     // o total mensal é reduzido a partir dos totais diários já agregados,
@@ -64,7 +115,16 @@ export class ReportsService {
       ([period, total]) => ({ period, total }),
     );
 
-    return { daily, monthly };
+    const response: FrequencyResponseDto = { daily, monthly };
+    await safeCacheSet(
+      this.cache,
+      key,
+      response,
+      this.getIndicatorsCacheTtlMs(),
+      this.logger,
+    );
+
+    return response;
   }
 
   /**
@@ -74,10 +134,32 @@ export class ReportsService {
    * check-in individual é carregado ou serializado: o service apenas monta os
    * 24 buckets (0–23), preenchendo com zero as horas sem registro.
    */
-  async peakHours(query: PeakHoursQueryDto): Promise<PeakHoursResponseDto> {
+  async peakHours(
+    query: PeakHoursQueryDto,
+    user?: AuthenticatedUser,
+  ): Promise<PeakHoursResponseDto> {
+    if (user && user.role !== Role.admin) {
+      throw new ForbiddenException('Acesso negado.');
+    }
+
     const date = query.date
       ? this.parseQueryDate('date', query.date)
       : getSaoPauloLocalDate(new Date());
+    const dateString = formatLocalDate(date);
+    const key = adminIndicatorsKey(
+      user?.id ?? 0,
+      user?.role ?? Role.admin,
+      { report: 'peak-hours', date: dateString },
+    );
+
+    const cached = await safeCacheGet<PeakHoursResponseDto>(
+      this.cache,
+      key,
+      this.logger,
+    );
+    if (cached) {
+      return cached;
+    }
 
     const grouped = await this.prisma.checkIn.groupBy({
       by: ['localHour'],
@@ -89,13 +171,23 @@ export class ReportsService {
       grouped.map((group) => [group.localHour, group._count._all]),
     );
 
-    return {
-      date: formatLocalDate(date),
+    const response: PeakHoursResponseDto = {
+      date: dateString,
       hours: Array.from({ length: 24 }, (_, hour) => ({
         hour,
         total: totalsByHour.get(hour) ?? 0,
       })),
     };
+
+    await safeCacheSet(
+      this.cache,
+      key,
+      response,
+      this.getIndicatorsCacheTtlMs(),
+      this.logger,
+    );
+
+    return response;
   }
 
   /**
@@ -115,6 +207,32 @@ export class ReportsService {
     }
 
     const cutoff = this.getInactiveCutoff();
+    const key = adminIndicatorsKey(user.id, user.role, {
+      report: 'inactive-members',
+      date: formatLocalDate(cutoff),
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+
+    const cached = await safeCacheGet<InactiveMembersResponseDto>(
+      this.cache,
+      key,
+      this.logger,
+    );
+    if (cached) {
+      return {
+        items: cached.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          email: item.email,
+          lastCheckIn: item.lastCheckIn ? new Date(item.lastCheckIn) : null,
+        })),
+        total: cached.total,
+        page: cached.page,
+        pageSize: cached.pageSize,
+      };
+    }
+
     const where: Prisma.UserWhereInput = {
       role: Role.member,
       status: UserStatus.active,
@@ -142,7 +260,7 @@ export class ReportsService {
       this.prisma.user.count({ where }),
     ]);
 
-    return {
+    const response: InactiveMembersResponseDto = {
       items: members.map((member) => ({
         id: member.id,
         name: member.name,
@@ -153,6 +271,23 @@ export class ReportsService {
       page: query.page,
       pageSize: query.pageSize,
     };
+
+    await safeCacheSet(
+      this.cache,
+      key,
+      response,
+      this.getIndicatorsCacheTtlMs(),
+      this.logger,
+    );
+
+    return response;
+  }
+
+  private getIndicatorsCacheTtlMs(): number {
+    return (
+      this.configService?.get<number>('CACHE_TTL_INDICATORS') ??
+      DEFAULT_INDICATORS_CACHE_TTL_MS
+    );
   }
 
   /**

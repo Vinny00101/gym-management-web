@@ -1,9 +1,24 @@
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Cache } from 'cache-manager';
+import {
+  currentPlanInvalidationKeys,
+  currentPlanKey,
+} from '../../infra/cache/cache-keys.js';
+import {
+  safeCacheDel,
+  safeCacheGet,
+  safeCacheSet,
+} from '../../infra/cache/cache-ops.js';
 import { PrismaService } from '../../infra/database/prisma.service.js';
 import { CreateWorkoutPlanDto } from './dto/create-workout-plan.dto.js';
 import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
@@ -47,11 +62,38 @@ export type WorkoutPlanEventsResponse = {
   total: number;
 };
 
+export type CurrentWorkoutPlanResponse = {
+  id: number;
+  name: string;
+  objective: string;
+  assignedAt: Date | null;
+  divisions: {
+    id: number;
+    name: string;
+    type: DivisionType;
+    exercises: {
+      id: number;
+      name: string;
+      sets: number;
+      repetitions: number;
+    }[];
+  }[];
+};
+
+const DEFAULT_WORKOUT_PLAN_CACHE_TTL_MS = 60_000;
+
 @Injectable()
 export class WorkoutPlanService {
+  private readonly logger = new Logger(WorkoutPlanService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly ownership: OwnershipService,
+    @Optional()
+    @Inject(CACHE_MANAGER)
+    private readonly cache?: Cache,
+    @Optional()
+    private readonly configService?: ConfigService,
   ) {}
 
   async create(
@@ -127,62 +169,81 @@ export class WorkoutPlanService {
       throw new BadRequestException('memberId deve ser um inteiro positivo');
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const plan = await tx.workoutPlan.findUnique({
-        where: { id: planId },
-        select: { id: true, trainerId: true, memberId: true },
-      });
-
-      if (!plan) {
-        throw new NotFoundException('Plano de treino não encontrado');
-      }
-
-      if (plan.trainerId !== user.id || plan.memberId !== body.memberId) {
-        throw new ForbiddenException(
-          'Você não pode atribuir este plano a este membro.',
-        );
-      }
-
-      const member = await tx.user.findUnique({
-        where: { id: body.memberId },
-        select: {
-          id: true,
-          instructorId: true,
-          activePlanId: true,
-          activePlanAssignedAt: true,
-        },
-      });
-
-      if (!member) {
-        throw new NotFoundException('Membro não encontrado');
-      }
-
-      this.ownership.assertCanAccessMember(user, member);
-
-      let assignedAt: Date | null = member.activePlanAssignedAt;
-      if (member.activePlanId !== plan.id) {
-        assignedAt = new Date();
-        await tx.user.update({
-          where: { id: member.id },
-          data: { activePlanId: plan.id, activePlanAssignedAt: assignedAt },
+    const { result, instructorId, invalidated } =
+      await this.prisma.$transaction(async (tx) => {
+        const plan = await tx.workoutPlan.findUnique({
+          where: { id: planId },
+          select: { id: true, trainerId: true, memberId: true },
         });
-        await this.recordChange(
-          tx,
-          plan.id,
-          user.id,
-          PlanChangeAction.assigned,
-        );
-      }
 
-      return {
-        planId: plan.id,
-        memberId: member.id,
-        assignedAt,
-      };
-    });
+        if (!plan) {
+          throw new NotFoundException('Plano de treino não encontrado');
+        }
+
+        if (plan.trainerId !== user.id || plan.memberId !== body.memberId) {
+          throw new ForbiddenException(
+            'Você não pode atribuir este plano a este membro.',
+          );
+        }
+
+        const member = await tx.user.findUnique({
+          where: { id: body.memberId },
+          select: {
+            id: true,
+            instructorId: true,
+            activePlanId: true,
+            activePlanAssignedAt: true,
+          },
+        });
+
+        if (!member) {
+          throw new NotFoundException('Membro não encontrado');
+        }
+
+        this.ownership.assertCanAccessMember(user, member);
+
+        let assignedAt: Date | null = member.activePlanAssignedAt;
+        const changed = member.activePlanId !== plan.id;
+        if (changed) {
+          assignedAt = new Date();
+          await tx.user.update({
+            where: { id: member.id },
+            data: { activePlanId: plan.id, activePlanAssignedAt: assignedAt },
+          });
+          await this.recordChange(
+            tx,
+            plan.id,
+            user.id,
+            PlanChangeAction.assigned,
+          );
+        }
+
+        return {
+          result: {
+            planId: plan.id,
+            memberId: member.id,
+            assignedAt,
+          },
+          instructorId: member.instructorId,
+          invalidated: changed,
+        };
+      });
+
+    if (invalidated) {
+      await safeCacheDel(
+        this.cache,
+        currentPlanInvalidationKeys(result.memberId, [instructorId, user.id]),
+        this.logger,
+      );
+    }
+
+    return result;
   }
 
-  async findCurrent(user: AuthenticatedUser, memberId: number) {
+  async findCurrent(
+    user: AuthenticatedUser,
+    memberId: number,
+  ): Promise<CurrentWorkoutPlanResponse> {
     const member = await this.prisma.user.findFirst({
       where: { id: memberId, role: Role.member },
       select: {
@@ -197,10 +258,24 @@ export class WorkoutPlanService {
       throw new NotFoundException('Membro não foi encontrado');
     }
 
+    // Posse é checada antes de qualquer leitura em cache (RNF07/RD11).
     this.ownership.assertCanAccessMember(user, member);
 
     if (member.activePlanId === null) {
       throw new NotFoundException('Nenhum plano de treino ativo');
+    }
+
+    const key = currentPlanKey(user.id, user.role, member.id);
+    const cached = await safeCacheGet<CurrentWorkoutPlanResponse>(
+      this.cache,
+      key,
+      this.logger,
+    );
+    if (cached) {
+      return {
+        ...cached,
+        assignedAt: cached.assignedAt ? new Date(cached.assignedAt) : null,
+      };
     }
 
     const plan = await this.prisma.workoutPlan.findUnique({
@@ -219,7 +294,7 @@ export class WorkoutPlanService {
       throw new NotFoundException('Nenhum plano de treino ativo');
     }
 
-    return {
+    const response: CurrentWorkoutPlanResponse = {
       id: plan.id,
       name: plan.name,
       objective: plan.objective,
@@ -236,6 +311,16 @@ export class WorkoutPlanService {
         })),
       })),
     };
+
+    await safeCacheSet(
+      this.cache,
+      key,
+      response,
+      this.getWorkoutPlanCacheTtlMs(),
+      this.logger,
+    );
+
+    return response;
   }
 
   async update(
@@ -243,15 +328,19 @@ export class WorkoutPlanService {
     planId: number,
     body: UpdateWorkoutPlanDto,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      const plan = await tx.workoutPlan.findUnique({
-        where: { id: planId },
-        include: { divisions: { include: { exercises: true } } },
-      });
+    const { updatedPlan, memberId, instructorId, hasChanges } =
+      await this.prisma.$transaction(async (tx) => {
+        const plan = await tx.workoutPlan.findUnique({
+          where: { id: planId },
+          include: {
+            member: { select: { id: true, instructorId: true } },
+            divisions: { include: { exercises: true } },
+          },
+        });
 
-      if (!plan) {
-        throw new NotFoundException('Plano de treino não encontrado');
-      }
+        if (!plan) {
+          throw new NotFoundException('Plano de treino não encontrado');
+        }
 
       if (plan.trainerId !== user.id) {
         throw new ForbiddenException(
@@ -475,8 +564,23 @@ export class WorkoutPlanService {
         await this.recordChange(tx, planId, user.id, PlanChangeAction.updated);
       }
 
-      return updatedPlan;
+      return {
+        updatedPlan,
+        memberId: updatedPlan.memberId ?? plan.memberId,
+        instructorId: plan.member?.instructorId ?? user.id,
+        hasChanges,
+      };
     });
+
+    if (hasChanges) {
+      await safeCacheDel(
+        this.cache,
+        currentPlanInvalidationKeys(memberId, [instructorId, user.id]),
+        this.logger,
+      );
+    }
+
+    return updatedPlan;
   }
 
   async addDivision(
@@ -501,41 +605,54 @@ export class WorkoutPlanService {
       throw new BadRequestException(validationErrors);
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const plan = await tx.workoutPlan.findUnique({
-        where: { id: planId },
-        select: {
-          id: true,
-          member: { select: { id: true, instructorId: true } },
-        },
-      });
-      if (!plan) {
-        throw new NotFoundException('Plano de treino não encontrado');
-      }
-      this.ownership.assertCanAccessMember(user, plan.member);
+    const { division, memberId, instructorId } =
+      await this.prisma.$transaction(async (tx) => {
+        const plan = await tx.workoutPlan.findUnique({
+          where: { id: planId },
+          select: {
+            id: true,
+            member: { select: { id: true, instructorId: true } },
+          },
+        });
+        if (!plan) {
+          throw new NotFoundException('Plano de treino não encontrado');
+        }
+        this.ownership.assertCanAccessMember(user, plan.member);
 
-      const divisionCount = await tx.workoutDivision.count({
-        where: { planId },
-      });
+        const divisionCount = await tx.workoutDivision.count({
+          where: { planId },
+        });
 
-      const division = await tx.workoutDivision.create({
-        data: {
+        const created = await tx.workoutDivision.create({
+          data: {
+            planId,
+            name: body.name.trim(),
+            type: body.type,
+            order: body.order ?? divisionCount + 1,
+          },
+        });
+
+        await this.recordChange(
+          tx,
           planId,
-          name: body.name.trim(),
-          type: body.type,
-          order: body.order ?? divisionCount + 1,
-        },
+          user.id,
+          PlanChangeAction.divisionAdded,
+        );
+
+        return {
+          division: created,
+          memberId: plan.member.id,
+          instructorId: plan.member.instructorId,
+        };
       });
 
-      await this.recordChange(
-        tx,
-        planId,
-        user.id,
-        PlanChangeAction.divisionAdded,
-      );
+    await safeCacheDel(
+      this.cache,
+      currentPlanInvalidationKeys(memberId, [instructorId, user.id]),
+      this.logger,
+    );
 
-      return division;
-    });
+    return division;
   }
 
   async addExercise(
@@ -564,53 +681,66 @@ export class WorkoutPlanService {
       throw new BadRequestException(validationErrors);
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const plan = await tx.workoutPlan.findUnique({
-        where: { id: planId },
-        select: {
-          id: true,
-          member: { select: { id: true, instructorId: true } },
-        },
-      });
-      if (!plan) {
-        throw new NotFoundException('Plano de treino não encontrado');
-      }
-      this.ownership.assertCanAccessMember(user, plan.member);
+    const { exercise, memberId, instructorId } =
+      await this.prisma.$transaction(async (tx) => {
+        const plan = await tx.workoutPlan.findUnique({
+          where: { id: planId },
+          select: {
+            id: true,
+            member: { select: { id: true, instructorId: true } },
+          },
+        });
+        if (!plan) {
+          throw new NotFoundException('Plano de treino não encontrado');
+        }
+        this.ownership.assertCanAccessMember(user, plan.member);
 
-      const division = await tx.workoutDivision.findUnique({
-        where: { id: divisionId },
-        select: { id: true, planId: true },
-      });
-      if (!division || division.planId !== planId) {
-        throw new NotFoundException(
-          'Divisão não encontrada neste plano de treino',
+        const division = await tx.workoutDivision.findUnique({
+          where: { id: divisionId },
+          select: { id: true, planId: true },
+        });
+        if (!division || division.planId !== planId) {
+          throw new NotFoundException(
+            'Divisão não encontrada neste plano de treino',
+          );
+        }
+
+        const exerciseCount = await tx.exercise.count({
+          where: { divisionId },
+        });
+
+        const created = await tx.exercise.create({
+          data: {
+            divisionId,
+            name: body.name.trim(),
+            sets: body.sets,
+            repetitions: body.repetitions,
+            notes: body.notes?.trim() || null,
+            order: body.order ?? exerciseCount + 1,
+          },
+        });
+
+        await this.recordChange(
+          tx,
+          planId,
+          user.id,
+          PlanChangeAction.exerciseAdded,
         );
-      }
 
-      const exerciseCount = await tx.exercise.count({
-        where: { divisionId },
+        return {
+          exercise: created,
+          memberId: plan.member.id,
+          instructorId: plan.member.instructorId,
+        };
       });
 
-      const exercise = await tx.exercise.create({
-        data: {
-          divisionId,
-          name: body.name.trim(),
-          sets: body.sets,
-          repetitions: body.repetitions,
-          notes: body.notes?.trim() || null,
-          order: body.order ?? exerciseCount + 1,
-        },
-      });
+    await safeCacheDel(
+      this.cache,
+      currentPlanInvalidationKeys(memberId, [instructorId, user.id]),
+      this.logger,
+    );
 
-      await this.recordChange(
-        tx,
-        planId,
-        user.id,
-        PlanChangeAction.exerciseAdded,
-      );
-
-      return exercise;
-    });
+    return exercise;
   }
 
   /**
@@ -670,5 +800,12 @@ export class WorkoutPlanService {
     await tx.planChangeEvent.create({
       data: { planId, actorId, action },
     });
+  }
+
+  private getWorkoutPlanCacheTtlMs(): number {
+    return (
+      this.configService?.get<number>('CACHE_TTL_WORKOUT_PLAN') ??
+      DEFAULT_WORKOUT_PLAN_CACHE_TTL_MS
+    );
   }
 }

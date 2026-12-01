@@ -33,10 +33,24 @@ RF08–RF12: criação e alteração de planos de treino com divisões e exercí
 - O histórico é somente leitura: não há rota para editar ou apagar eventos.
 - A resposta traz `items` e `total`, ordenados por `createdAt asc, id asc`. Eventos anteriores à migração não são reconstruídos.
 
+### Cache do treino atual (RNF11/RD06/RD11)
+
+- Cache explícito no `WorkoutPlanService.findCurrent` via `CACHE_MANAGER` (sem `CacheInterceptor` global), com fallback para o banco quando o Redis estiver indisponível.
+- A verificação de existência do membro e posse (`OwnershipService.assertCanAccessMember`) ocorre antes de qualquer leitura ou escrita em cache; nenhuma resposta em cache é entregue sem checar quem está pedindo.
+- Chave gerada por `currentPlanKey(user.id, user.role, member.id)` (`workout-plans:current:user:<userId>:role:<role>:member:<memberId>`), separando usuário, papel e membro consultado.
+- TTL configurável por `CACHE_TTL_WORKOUT_PLAN` em milissegundos (padrão `60000` = 60 segundos).
+- Pontos de invalidação (após sucesso da operação):
+  - `WorkoutPlanService.assign`: invalida as chaves do membro e do instrutor quando o plano ativo muda.
+  - `WorkoutPlanService.update`: invalida as chaves do membro e do instrutor quando há alteração no plano.
+  - `WorkoutPlanService.addDivision`: invalida as chaves do membro e do instrutor.
+  - `WorkoutPlanService.addExercise`: invalida as chaves do membro e do instrutor.
+  - `MembersService.assignTrainer`: invalida as chaves do membro, do instrutor anterior e do novo instrutor.
+
 ## Dependências
 
 - `IdentityModule` (`OwnershipService`)
 - `PrismaService`
+- `CacheModule` (`CACHE_MANAGER`) e `ConfigService` (`CACHE_TTL_WORKOUT_PLAN`)
 
 ## Fora do escopo
 

@@ -18,7 +18,7 @@ const DURATION_UNITS = {
 export function parseDurationToMs(duration: string): number {
   const match = /^(\d+)([smhd])$/.exec(duration);
   if (!match) {
-    throw new Error(`Invalid duration: ${duration}`);
+    throw new Error(`Duração inválida: ${duration}`);
   }
   const amount = Number(match[1]);
   const unit = match[2] as keyof typeof DURATION_UNITS;
@@ -58,7 +58,7 @@ export class RefreshTokenService {
     response: Response,
   ): Promise<number> {
     if (!rawToken) {
-      throw new UnauthorizedException('Invalid refresh token');
+      throw new UnauthorizedException('Token de atualização inválido.');
     }
 
     const now = new Date();
@@ -97,7 +97,7 @@ export class RefreshTokenService {
     });
 
     if (!result) {
-      throw new UnauthorizedException('Invalid refresh token');
+      throw new UnauthorizedException('Token de atualização inválido.');
     }
 
     this.setCookie(response, result.nextToken);

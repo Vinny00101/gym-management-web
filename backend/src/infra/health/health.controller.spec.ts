@@ -46,7 +46,7 @@ describe('HealthController', () => {
 
     expect(response.body.status).toBe('error');
     expect(response.body.details.database.message).toBe(
-      'Database is unavailable',
+      'Não foi possível verificar o banco de dados.',
     );
   });
 

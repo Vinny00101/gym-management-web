@@ -26,6 +26,7 @@ Além das regras de negócio, o projeto foca em requisitos de qualidade: pipelin
 | Segurança | `helmet` e `@nestjs/throttler` |
 | Logs | `nestjs-pino` com request id |
 | Testes | Vitest + supertest |
+| Orquestração | Kubernetes com Traefik (Ingress controller) |
 | Frontend | Vue 3, Vite, TypeScript, Pinia, Vue Router e Axios |
 
 O backend usa ESM: imports relativos terminam em `.js`. O código vive em `modules/` (domínios), `infra/` (infraestrutura) e `shared/` (regras comuns); as rotas ficam em `/api/v1`.
@@ -108,6 +109,7 @@ Acesse por `localhost`: o cookie do refresh token é `Secure` e, sem HTTPS, os n
 
 - Access token de 15 min em memória; refresh token em cookie `httpOnly`, com apenas o hash no banco.
 - Rotas em `/api/v1`; health check em `/api/health` e Swagger em `/api/docs`.
+- Desenvolvimento com Docker Compose; produção em Kubernetes com Traefik e duas réplicas da API, sem afinidade de sessão.
 - Primeiro administrador criado por `npm run prisma:seed`, com credenciais do `.env`.
 - Erros e logs seguem um formato único, com request id.
 - Deploy com Docker Compose: NGINX na borda (proxy reverso e load balancer), API em duas réplicas, Postgres e Redis. Quando o frontend estiver pronto, o mesmo NGINX serve o conteúdo estático.

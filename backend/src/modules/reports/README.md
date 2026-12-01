@@ -38,7 +38,16 @@ RF15, RF16 e RF17: indicadores de frequência da academia, lista de membros ativ
 - O último check-in vem na mesma consulta da página, com `take: 1`, sem uma consulta por membro.
 - Paginação `page`/`pageSize` (padrão 20, máximo 100); `total` reflete o total filtrado. Apenas consulta: situação, e-mail e cadastro não são alterados.
 
+### Cache dos indicadores (RNF11)
+
+- Cache explícito no `ReportsService` (`frequency`, `peakHours` e `inactiveMembers`) via `CACHE_MANAGER` (sem `CacheInterceptor` global), com fallback para o banco quando o Redis estiver indisponível.
+- A validação de entrada (`from`, `to`, `date`) e a checagem de papel/posse acontecem antes de consultar o cache, preservando `400` e `403`.
+- Chave gerada por `adminIndicatorsKey(user.id, user.role, filters)`, incluindo papel, usuário, identificador do relatório e filtros (`from`, `to`, `date`, `page`, `pageSize`), evitando vazamento de dados entre `admin` e `trainer`.
+- TTL de 300 segundos (5 minutos), configurável em milissegundos via `CACHE_TTL_INDICATORS` (padrão `300000`).
+- Check-ins novos não invalidam o cache: os indicadores expiram exclusivamente pelo TTL.
+
 ## Dependências
 
 - `PrismaService`
 - `getSaoPauloLocalDate` de `check-ins` para calcular as datas locais
+- `CacheModule` (`CACHE_MANAGER`) e `ConfigService` (`CACHE_TTL_INDICATORS`)

@@ -1,7 +1,12 @@
+import type { ConfigService } from '@nestjs/config';
+import { createCache, type Cache } from 'cache-manager';
+import { KeyvCacheableMemory } from 'cacheable';
+import { Keyv } from 'keyv';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Role, UserStatus } from '../../generated/prisma/enums.js';
 import type { PrismaService } from '../../infra/database/prisma.service.js';
 import { ROLES_KEY } from '../../shared/identity/decorators/roles.decorator.js';
+import { CheckInsService } from '../check-ins/check-ins.service.js';
 import { ReportsController } from './reports.controller.js';
 import { ReportsService } from './reports.service.js';
 
@@ -282,5 +287,261 @@ describe('ReportsService', () => {
       page: 2,
       pageSize: 2,
     });
+  });
+});
+
+describe('ReportsService (cache)', () => {
+  const admin = { id: 1, role: Role.admin };
+  const trainer = { id: 2, role: Role.trainer };
+
+  function makeMemoryCache(ttl = 300_000): Cache {
+    return createCache({
+      ttl,
+      stores: [
+        new Keyv({ store: new KeyvCacheableMemory({ ttl, lruSize: 500 }) }),
+      ],
+    });
+  }
+
+  function makeConfig(ttl = 300_000): ConfigService {
+    return {
+      get: (key: string) =>
+        key === 'CACHE_TTL_INDICATORS' ? ttl : undefined,
+    } as unknown as ConfigService;
+  }
+
+  function makePrismaMock() {
+    return {
+      checkIn: { groupBy: vi.fn(), create: vi.fn() },
+      user: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+      $transaction: vi.fn(async (queries: Promise<unknown>[]) =>
+        Promise.all(queries),
+      ),
+    };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T12:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('serve frequency, peakHours e inactiveMembers do cache após primeira chamada', async () => {
+    const prisma = makePrismaMock();
+    prisma.checkIn.groupBy
+      .mockResolvedValueOnce([
+        { localDate: new Date('2026-11-30T00:00:00.000Z'), _count: { _all: 3 } },
+      ])
+      .mockResolvedValueOnce([{ localHour: 8, _count: { _all: 2 } }]);
+    prisma.user.findMany.mockResolvedValue([
+      {
+        id: 8,
+        name: 'Ana',
+        email: 'ana@example.com',
+        checkIns: [{ checkedInAt: new Date('2026-10-01T12:00:00.000Z') }],
+      },
+    ]);
+    prisma.user.count.mockResolvedValue(1);
+
+    const cache = makeMemoryCache();
+    const service = new ReportsService(
+      prisma as unknown as PrismaService,
+      cache,
+      makeConfig(300_000),
+    );
+
+    const freq1 = await service.frequency(
+      { from: '2026-11-01', to: '2026-11-30' },
+      admin,
+    );
+    const freq2 = await service.frequency(
+      { from: '2026-11-01', to: '2026-11-30' },
+      admin,
+    );
+    expect(freq2).toEqual(freq1);
+
+    const peak1 = await service.peakHours({ date: '2026-11-30' }, admin);
+    const peak2 = await service.peakHours({ date: '2026-11-30' }, admin);
+    expect(peak2).toEqual(peak1);
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledTimes(2);
+
+    const inact1 = await service.inactiveMembers(admin, {
+      page: 1,
+      pageSize: 20,
+    });
+    const inact2 = await service.inactiveMembers(admin, {
+      page: 1,
+      pageSize: 20,
+    });
+    expect(inact2).toEqual(inact1);
+    expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('separa chaves por papel e filtros sem vazar dados entre admin e trainer', async () => {
+    const prisma = makePrismaMock();
+    prisma.user.findMany
+      .mockResolvedValueOnce([
+        { id: 8, name: 'Ana (todos)', email: 'ana@example.com', checkIns: [] },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 9,
+          name: 'Bia (do trainer)',
+          email: 'bia@example.com',
+          checkIns: [],
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: 10,
+          name: 'Caio (página 2)',
+          email: 'caio@example.com',
+          checkIns: [],
+        },
+      ]);
+    prisma.user.count.mockResolvedValue(1);
+
+    const cache = makeMemoryCache();
+    const service = new ReportsService(
+      prisma as unknown as PrismaService,
+      cache,
+      makeConfig(300_000),
+    );
+
+    const asAdmin = await service.inactiveMembers(admin, {
+      page: 1,
+      pageSize: 20,
+    });
+    const asTrainer = await service.inactiveMembers(trainer, {
+      page: 1,
+      pageSize: 20,
+    });
+    const page2 = await service.inactiveMembers(admin, {
+      page: 2,
+      pageSize: 20,
+    });
+
+    expect(asAdmin.items[0]?.name).toBe('Ana (todos)');
+    expect(asTrainer.items[0]?.name).toBe('Bia (do trainer)');
+    expect(page2.items[0]?.name).toBe('Caio (página 2)');
+    expect(prisma.user.findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('expira após 300 segundos com relógio controlado e aceita override de CACHE_TTL_INDICATORS', async () => {
+    const prisma = makePrismaMock();
+    prisma.checkIn.groupBy
+      .mockResolvedValueOnce([{ localHour: 9, _count: { _all: 1 } }])
+      .mockResolvedValueOnce([{ localHour: 9, _count: { _all: 4 } }]);
+
+    const cache = makeMemoryCache(300_000);
+    const service = new ReportsService(
+      prisma as unknown as PrismaService,
+      cache,
+      makeConfig(300_000),
+    );
+
+    const initial = await service.peakHours({ date: '2026-11-30' }, admin);
+    expect(initial.hours[9]?.total).toBe(1);
+
+    // Antes de 300 segundos ainda serve do cache.
+    vi.advanceTimersByTime(299_000);
+    const beforeExpiry = await service.peakHours({ date: '2026-11-30' }, admin);
+    expect(beforeExpiry.hours[9]?.total).toBe(1);
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledTimes(1);
+
+    // Após 300 segundos expira e recalcula no banco.
+    vi.advanceTimersByTime(1_001);
+    const afterExpiry = await service.peakHours({ date: '2026-11-30' }, admin);
+    expect(afterExpiry.hours[9]?.total).toBe(4);
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledTimes(2);
+
+    // Override de TTL via CACHE_TTL_INDICATORS.
+    prisma.checkIn.groupBy
+      .mockResolvedValueOnce([{ localHour: 10, _count: { _all: 2 } }])
+      .mockResolvedValueOnce([{ localHour: 10, _count: { _all: 5 } }]);
+    const customService = new ReportsService(
+      prisma as unknown as PrismaService,
+      makeMemoryCache(10_000),
+      makeConfig(10_000),
+    );
+    expect(
+      (await customService.peakHours({ date: '2026-11-29' }, admin)).hours[10]
+        ?.total,
+    ).toBe(2);
+    vi.advanceTimersByTime(10_001);
+    expect(
+      (await customService.peakHours({ date: '2026-11-29' }, admin)).hours[10]
+        ?.total,
+    ).toBe(5);
+  });
+
+  it('novo check-in não invalida o cache dos indicadores', async () => {
+    const prisma = makePrismaMock();
+    prisma.checkIn.groupBy.mockResolvedValue([
+      { localDate: new Date('2026-11-30T00:00:00.000Z'), _count: { _all: 1 } },
+    ]);
+    prisma.user.findFirst.mockResolvedValue({
+      id: 7,
+      role: Role.member,
+      status: UserStatus.active,
+    });
+    prisma.checkIn.create.mockResolvedValue({
+      id: 1,
+      memberId: 7,
+      checkedInAt: new Date('2026-11-30T12:00:00.000Z'),
+      localDate: new Date('2026-11-30T00:00:00.000Z'),
+      localHour: 9,
+    });
+
+    const cache = makeMemoryCache();
+    const delSpy = vi.spyOn(cache, 'del');
+    const reportsService = new ReportsService(
+      prisma as unknown as PrismaService,
+      cache,
+      makeConfig(300_000),
+    );
+    const checkInsService = new CheckInsService(
+      prisma as unknown as PrismaService,
+    );
+
+    const first = await reportsService.frequency(
+      { from: '2026-11-30', to: '2026-11-30' },
+      admin,
+    );
+
+    await checkInsService.checkIn({ id: 7, role: Role.member });
+
+    const second = await reportsService.frequency(
+      { from: '2026-11-30', to: '2026-11-30' },
+      admin,
+    );
+
+    expect(delSpy).not.toHaveBeenCalled();
+    expect(second).toEqual(first);
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledTimes(1);
+  });
+
+  it('faz fallback para o banco quando Redis falha ou cache está ausente', async () => {
+    const prisma = makePrismaMock();
+    prisma.checkIn.groupBy.mockResolvedValue([]);
+    const failingCache = {
+      get: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+      set: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+    } as unknown as Cache;
+
+    const service = new ReportsService(
+      prisma as unknown as PrismaService,
+      failingCache,
+      makeConfig(300_000),
+    );
+
+    await expect(service.frequency({}, admin)).resolves.toEqual({
+      daily: [],
+      monthly: [],
+    });
+    expect(prisma.checkIn.groupBy).toHaveBeenCalledTimes(1);
   });
 });

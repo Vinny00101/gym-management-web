@@ -58,8 +58,11 @@ export class ReportsController {
   @ApiForbiddenResponse({
     description: '403 FORBIDDEN: apenas administradores.',
   })
-  frequency(@Query() query: FrequencyQueryDto) {
-    return this.reportsService.frequency(query);
+  frequency(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: FrequencyQueryDto,
+  ) {
+    return this.reportsService.frequency(query, user);
   }
 
   @Get('peak-hours')
@@ -88,8 +91,11 @@ export class ReportsController {
   @ApiForbiddenResponse({
     description: '403 FORBIDDEN: apenas administradores.',
   })
-  peakHours(@Query() query: PeakHoursQueryDto) {
-    return this.reportsService.peakHours(query);
+  peakHours(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: PeakHoursQueryDto,
+  ) {
+    return this.reportsService.peakHours(query, user);
   }
 
   @Get('inactive-members')

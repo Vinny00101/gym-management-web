@@ -98,7 +98,7 @@ describe('Input sanitization and validation', () => {
   });
 
   it('rejects unknown body properties', async () => {
-    await request(app.getHttpServer())
+    const response = await request(app.getHttpServer())
       .post('/validation-test')
       .send({
         name: 'Alice',
@@ -106,13 +106,19 @@ describe('Input sanitization and validation', () => {
         role: 'admin',
       })
       .expect(400);
+
+    expect(response.body.message).toEqual(['O campo papel não é permitido.']);
   });
 
   it('rejects invalid DTO values', async () => {
-    await request(app.getHttpServer())
+    const response = await request(app.getHttpServer())
       .post('/validation-test')
       .send({ name: 'Alice', email: 'not-an-email' })
       .expect(400);
+
+    expect(response.body.message).toEqual([
+      'O campo e-mail deve ser um e-mail válido.',
+    ]);
   });
 
   afterEach(async () => {

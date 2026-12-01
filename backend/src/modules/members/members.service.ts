@@ -1,9 +1,16 @@
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   ConflictException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import type { Cache } from 'cache-manager';
+import { currentPlanInvalidationKeys } from '../../infra/cache/cache-keys.js';
+import { safeCacheDel } from '../../infra/cache/cache-ops.js';
 import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
 import type { AssignTrainerDto } from './dto/assign-trainer.dto.js';
 import type { CreateMemberDto } from './dto/create-member.dto.js';
@@ -33,9 +40,14 @@ export type MemberListResponse = {
 
 @Injectable()
 export class MembersService {
+  private readonly logger = new Logger(MembersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
+    @Optional()
+    @Inject(CACHE_MANAGER)
+    private readonly cache?: Cache,
   ) {}
 
   async create(body: CreateMemberDto): Promise<MemberResponse> {
@@ -45,7 +57,7 @@ export class MembersService {
       select: { id: true },
     });
     if (existing) {
-      throw new ConflictException('Email already exists');
+      throw new ConflictException('Já existe um usuário com este e-mail.');
     }
 
     const passwordHash = await this.passwords.hash(body.password);
@@ -126,7 +138,7 @@ export class MembersService {
       (currentUser.role === Role.trainer &&
         member.instructorId !== currentUser.id)
     ) {
-      throw new NotFoundException('Member not found');
+      throw new NotFoundException('Membro não encontrado.');
     }
 
     const { instructorId: _instructorId, ...response } = member;
@@ -146,7 +158,7 @@ export class MembersService {
         select: { id: true },
       });
       if (existing && existing.id !== memberId) {
-        throw new ConflictException('Email already exists');
+        throw new ConflictException('Já existe um usuário com este e-mail.');
       }
     }
 
@@ -185,7 +197,7 @@ export class MembersService {
   }
 
   async assignTrainer(memberId: number, body: AssignTrainerDto) {
-    await this.assertMemberExists(memberId);
+    const member = await this.assertMemberExists(memberId);
 
     const trainer = await this.prisma.user.findFirst({
       where: { id: body.trainerId, role: Role.trainer },
@@ -193,11 +205,11 @@ export class MembersService {
     });
     if (!trainer) {
       throw new UnprocessableEntityException(
-        'Trainer id must refer to a trainer',
+        'O instrutor informado não existe ou não possui o papel de instrutor.',
       );
     }
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id: memberId },
       data: { instructorId: trainer.id },
       select: {
@@ -211,6 +223,14 @@ export class MembersService {
         },
       },
     });
+
+    await safeCacheDel(
+      this.cache,
+      currentPlanInvalidationKeys(memberId, [member.instructorId, trainer.id]),
+      this.logger,
+    );
+
+    return updated;
   }
 
   async getProfile(
@@ -230,18 +250,21 @@ export class MembersService {
       },
     });
     if (!member) {
-      throw new NotFoundException('Member not found');
+      throw new NotFoundException('Membro não encontrado.');
     }
     return member;
   }
 
-  private async assertMemberExists(memberId: number): Promise<void> {
+  private async assertMemberExists(
+    memberId: number,
+  ): Promise<{ id: number; instructorId: number | null }> {
     const member = await this.prisma.user.findFirst({
       where: { id: memberId, role: Role.member },
-      select: { id: true },
+      select: { id: true, instructorId: true },
     });
     if (!member) {
-      throw new NotFoundException('Member not found');
+      throw new NotFoundException('Membro não encontrado.');
     }
+    return member;
   }
 }

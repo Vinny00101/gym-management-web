@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseIntPipe } from '@nestjs/common';
+import { Controller, Get, Param } from '@nestjs/common';
 import {
   ApiOperation,
   ApiForbiddenResponse,
@@ -11,6 +11,7 @@ import { Role } from '../../generated/prisma/enums.js';
 import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
 import { CurrentUser } from '../../shared/identity/decorators/current-user.decorator.js';
 import { Roles } from '../../shared/identity/decorators/roles.decorator.js';
+import { ParseIntParamPipe } from '../../shared/middleware/parse-int.pipe.js';
 import { CurrentWorkoutPlanResponseDto } from './dto/current-workout-plan-response.dto.js';
 import { WorkoutPlanService } from './workout-plans.service.js';
 
@@ -38,7 +39,7 @@ export class MemberWorkoutPlanController {
   })
   findCurrent(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('memberId', ParseIntPipe) memberId: number,
+    @Param('memberId', ParseIntParamPipe) memberId: number,
   ) {
     return this.workoutPlanService.findCurrent(user, memberId);
   }
