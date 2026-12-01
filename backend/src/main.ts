@@ -11,7 +11,11 @@ async function bootstrap() {
     bufferLogs: true,
   });
   app.useLogger(app.get(Logger));
-  app.set('trust proxy', 'loopback');
+  // Em produção o NGINX é o único proxy; confiar um hop preserva o IP real.
+  app.set(
+    'trust proxy',
+    process.env.NODE_ENV === 'production' ? 1 : 'loopback',
+  );
   setupApp(app);
   app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3000);

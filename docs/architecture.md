@@ -55,3 +55,11 @@ O `README.md` de cada módulo descreve: **Responsabilidade** (RF/RD atendidos), 
 | `infra/` | Adaptadores para sistemas externos (Postgres, Redis, env, pino, Observe) | Regras de negócio, autorização por papel/posse |
 | `shared/` | Regras que atravessam domínios (authN/authZ, formato de erro, segurança, sanitização) | Regras de um domínio específico |
 | `modules/` | Casos de uso de um domínio | Configuração de banco/cache, pipeline global |
+
+## Deploy
+
+O deploy usa Docker Compose, sem orquestração Kubernetes. A borda fica com o NGINX, responsável por roteamento e balanceamento de carga entre as réplicas da API. A API roda em duas instâncias stateless, com Postgres e Redis em volumes nomeados.
+
+O compose de deploy fica em `docker/docker-compose.prod.yml`, ao lado do compose de desenvolvimento, e a configuração do NGINX em `docker/nginx.conf`. O serviço `migrate` aplica as migrations do Prisma antes de liberar as réplicas; o `seed` fica atrás do perfil `seed` para criar o primeiro administrador. O NGINX atende em HTTP, distribui as requisições em round-robin, reconsulta o DNS do Docker para acompanhar as réplicas e tenta a próxima quando uma não responde. Não há afinidade de sessão: refresh tokens ficam no Postgres e o cache no Redis.
+
+Quando o frontend estiver pronto, o mesmo NGINX serve os arquivos estáticos em `/` e continua encaminhando `/api` para a API, na mesma origem e sem CORS.

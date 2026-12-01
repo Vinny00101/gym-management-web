@@ -1,0 +1,154 @@
+name: gym-management
+
+x-api-env: &api-env
+  NODE_ENV: production
+  PORT: "3000"
+  DATABASE_URL: "postgresql://${POSTGRES_USER:?Defina POSTGRES_USER no .env}:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}@postgres:5432/${POSTGRES_DB:?Defina POSTGRES_DB no .env}?schema=public"
+  REDIS_URL: redis://redis:6379
+  CACHE_TTL: ${CACHE_TTL:-300000}
+  JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET no .env}
+  JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+  REFRESH_TOKEN_EXPIRES_IN: ${REFRESH_TOKEN_EXPIRES_IN:-7d}
+  ADMIN_NAME: ${ADMIN_NAME:?Defina ADMIN_NAME no .env}
+  ADMIN_EMAIL: ${ADMIN_EMAIL:?Defina ADMIN_EMAIL no .env}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD no .env}
+
+services:
+  nginx:
+    image: nginx:1.28-alpine
+    container_name: gym-nginx
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - edge
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      target: production
+    image: gym-management-api:${IMAGE_TAG:-latest}
+    deploy:
+      replicas: ${API_REPLICAS:-2}
+    env_file:
+      - ../.env
+    environment: *api-env
+    networks:
+      - edge
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      target: migrate
+    image: gym-management-api-migrate:${IMAGE_TAG:-latest}
+    env_file:
+      - ../.env
+    environment: *api-env
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["npm", "run", "prisma:migrate:deploy"]
+    restart: "no"
+
+  seed:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+      target: migrate
+    image: gym-management-api-migrate:${IMAGE_TAG:-latest}
+    profiles:
+      - seed
+    env_file:
+      - ../.env
+    environment: *api-env
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # O dist já vem compilado na imagem; prisma:seed refaria o build.
+    command: ["npx", "--no-install", "prisma", "db", "seed"]
+    restart: "no"
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: gym-postgres
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Defina POSTGRES_DB no .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:8-alpine
+    container_name: gym-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    name: gym-postgres-data
+  redis_data:
+    name: gym-redis-data
+
+networks:
+  edge:
+    name: gym-management-edge
+  backend:
+    name: gym-management-backend
+    internal: true
