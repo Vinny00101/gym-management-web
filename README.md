@@ -66,6 +66,17 @@ docker/     Compose de desenvolvimento
 
 API em `http://localhost:3000`, Swagger em `/api/docs` e health check em `/api/health`.
 
+### Listagem da equipe
+
+Administradores podem consultar administradores e instrutores cadastrados:
+
+```http
+GET /api/v1/staff
+Authorization: Bearer <access-token>
+```
+
+A resposta é uma lista ordenada por nome, com `id`, `name`, `email`, `role` e `status` de cada pessoa.
+
 | Comando | O que faz |
 | --- | --- |
 | `npm run build` | Compila para `dist/` |
