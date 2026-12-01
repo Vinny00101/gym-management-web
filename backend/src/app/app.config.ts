@@ -11,6 +11,9 @@ import helmet from "helmet";
 export function configureHttp(app: INestApplication){
     app.use(helmet());
 
+    // A documentação descreve toda a superfície da API; não é exposta em produção.
+    if (process.env.NODE_ENV === 'production') return;
+
     const swaggerConfig = new DocumentBuilder()
         .setTitle('API de Gerenciamento de Academias')
         .setDescription('API para gestão de academias')

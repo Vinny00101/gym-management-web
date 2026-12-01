@@ -12,7 +12,7 @@ O sistema tem três papéis, cada um com acesso apenas ao que lhe cabe:
 - **trainer** (instrutor): cria e atribui planos de treino e acompanha a frequência dos membros associados a ele;
 - **member** (membro): consulta o próprio treino, faz check-in e vê o próprio histórico.
 
-Além das regras de negócio, o projeto foca em requisitos de qualidade: pipeline de middlewares, formato padronizado de erros, segurança baseada no OWASP ASVS (hash de senha, JWT de curta duração, controle de acesso por papel e por posse do recurso), cache com Redis, múltiplas instâncias atrás de NGINX e deploy com Docker Compose e GitHub Actions.
+Além das regras de negócio, o projeto foca em requisitos de qualidade: pipeline de middlewares, formato padronizado de erros, segurança baseada no OWASP ASVS (hash de senha, JWT de curta duração, controle de acesso por papel e por posse do recurso), cache com Redis, múltiplas instâncias da API atrás do NGINX e deploy com Docker Compose e GitHub Actions.
 
 ## Stack
 
@@ -36,7 +36,7 @@ O backend usa ESM: imports relativos terminam em `.js`. O código vive em `modul
 backend/    API NestJS + Prisma
 frontend/   Vue 3 + Vite
 docs/       requisitos, arquitetura e padrões
-docker/     Compose de desenvolvimento
+docker/     Compose de desenvolvimento, deploy e configuração do NGINX
 ```
 
 ## Como rodar
@@ -72,12 +72,45 @@ API em `http://localhost:3000`, Swagger em `/api/docs` e health check em `/api/h
 | `npm test` | Testes unitários |
 | `npm run test:e2e` | Testes end-to-end |
 
+## Deploy de produção
+
+O deploy usa `docker/docker-compose.prod.yml`: NGINX na porta 80, duas réplicas da API, Postgres e Redis em volumes nomeados. O NGINX distribui `/api` entre as réplicas e não usa afinidade de sessão; refresh tokens ficam no Postgres e o cache no Redis.
+
+Pré-requisitos: Docker com Compose v2 e a porta 80 livre (ou outra, definida em `HTTP_PORT`).
+
+1. Preencha o `.env`:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Opcional: crie o primeiro administrador. As migrations sobem automaticamente antes da API.
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml --profile seed run --rm seed
+   ```
+
+3. Suba o ambiente:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml up -d --build
+   ```
+
+4. Verifique se os containers estão `healthy`. O `/api/health` só responde dentro da rede do Docker, e o Swagger fica desligado em produção:
+
+   ```bash
+   docker compose --env-file .env -f docker/docker-compose.prod.yml ps
+   ```
+
+Acesse por `localhost`: o cookie do refresh token é `Secure` e, sem HTTPS, os navegadores só o aceitam nesse endereço (o Safari, nem nele). Quando o frontend estiver pronto, o mesmo NGINX serve os arquivos estáticos em `/`.
+
 ## Decisões principais
 
 - Access token de 15 min em memória; refresh token em cookie `httpOnly`, com apenas o hash no banco.
 - Rotas em `/api/v1`; health check em `/api/health` e Swagger em `/api/docs`.
 - Primeiro administrador criado por `npm run prisma:seed`, com credenciais do `.env`.
 - Erros e logs seguem um formato único, com request id.
+- Deploy com Docker Compose: NGINX na borda (proxy reverso e load balancer), API em duas réplicas, Postgres e Redis. Quando o frontend estiver pronto, o mesmo NGINX serve o conteúdo estático.
 
 A arquitetura e a pipeline de requisições estão em [docs/architecture.md](docs/architecture.md) e [docs/requirements.md](docs/requirements.md).
 
