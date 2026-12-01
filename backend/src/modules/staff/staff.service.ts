@@ -19,6 +19,20 @@ export class StaffService {
     private readonly passwords: PasswordService,
   ) {}
 
+  async findAll(): Promise<StaffResponse[]> {
+    return this.prisma.user.findMany({
+      where: { role: { in: [Role.admin, Role.trainer] } },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        status: true,
+      },
+    });
+  }
+
   async create(body: CreateStaffDto): Promise<StaffResponse> {
     const email = body.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({
