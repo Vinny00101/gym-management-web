@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Patch,
   Param,
-  ParseIntPipe,
   Post,
 } from '@nestjs/common';
 import { Role } from '../../generated/prisma/enums.js';
@@ -25,6 +24,7 @@ import { CreateWorkoutPlanDto } from './dto/create-workout-plan.dto.js';
 import { WorkoutPlanService } from './workout-plans.service.js';
 import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
 import { CurrentUser } from '../../shared/identity/decorators/current-user.decorator.js';
+import { ParseIntParamPipe } from '../../shared/middleware/parse-int.pipe.js';
 import { CreateDivisionPlanDto } from './dto/create-divisionplan.dto.js';
 import { CreateExerciseDto } from './dto/create-exercise.dto.js';
 import { AssignPlanDto } from './dto/assign-plan.dto.js';
@@ -101,7 +101,7 @@ export class WorkoutPlanController {
   })
   listEvents(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('planId', ParseIntPipe) planId: number,
+    @Param('planId', ParseIntParamPipe) planId: number,
   ) {
     return this.workoutPlanService.listEvents(user, planId);
   }
@@ -135,7 +135,7 @@ export class WorkoutPlanController {
   })
   assign(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('planId', ParseIntPipe) planId: number,
+    @Param('planId', ParseIntParamPipe) planId: number,
     @Body() body: AssignPlanDto,
   ) {
     return this.workoutPlanService.assign(user, planId, body);
@@ -189,7 +189,7 @@ export class WorkoutPlanController {
   })
   update(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('planId', ParseIntPipe) planId: number,
+    @Param('planId', ParseIntParamPipe) planId: number,
     @Body() body: UpdateWorkoutPlanDto,
   ) {
     return this.workoutPlanService.update(user, planId, body);
@@ -226,7 +226,7 @@ export class WorkoutPlanController {
   })
   addDivision(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('planId', ParseIntPipe) planId: number,
+    @Param('planId', ParseIntParamPipe) planId: number,
     @Body() body: CreateDivisionPlanDto,
   ) {
     return this.workoutPlanService.addDivision(user, planId, body);
@@ -266,8 +266,8 @@ export class WorkoutPlanController {
   })
   addExercise(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('planId', ParseIntPipe) planId: number,
-    @Param('divisionId', ParseIntPipe) divisionId: number,
+    @Param('planId', ParseIntParamPipe) planId: number,
+    @Param('divisionId', ParseIntParamPipe) divisionId: number,
     @Body() body: CreateExerciseDto,
   ) {
     return this.workoutPlanService.addExercise(user, planId, divisionId, body);

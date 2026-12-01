@@ -21,37 +21,37 @@ import { ApiExceptionFilter } from './api-exception.filter.js';
 class ErrorTestController {
   @Get('validation')
   validation(): never {
-    throw new BadRequestException(['name must be a string']);
+    throw new BadRequestException(['O campo nome deve ser um texto.']);
   }
 
   @Get('unauthorized')
   unauthorized(): never {
-    throw new UnauthorizedException('Authentication required');
+    throw new UnauthorizedException('Autenticação necessária.');
   }
 
   @Get('forbidden')
   forbidden(): never {
-    throw new ForbiddenException('Access denied');
+    throw new ForbiddenException('Acesso negado.');
   }
 
   @Get('not-found')
   notFound(): never {
-    throw new NotFoundException('User not found');
+    throw new NotFoundException('Usuário não encontrado.');
   }
 
   @Get('conflict')
   conflict(): never {
-    throw new ConflictException('Email already exists');
+    throw new ConflictException('E-mail já cadastrado.');
   }
 
   @Get('unprocessable')
   unprocessable(): never {
-    throw new UnprocessableEntityException('Invalid user state');
+    throw new UnprocessableEntityException('Situação do usuário inválida.');
   }
 
   @Get('too-many-requests')
   tooManyRequests(): never {
-    throw new HttpException('Too many requests', HttpStatus.TOO_MANY_REQUESTS);
+    throw new HttpException('Muitas requisições.', HttpStatus.TOO_MANY_REQUESTS);
   }
 
   @Get('prisma-unique')
@@ -93,9 +93,9 @@ describe('ApiExceptionFilter', () => {
 
     expect(response.body).toEqual({
       code: 'BAD_REQUEST',
-      message: 'Validation failed',
+      message: 'Falha na validação.',
       requestId: 'validation-request',
-      details: ['name must be a string'],
+      details: ['O campo nome deve ser um texto.'],
     });
     expect(response.headers['x-request-id']).toBe('validation-request');
   });
@@ -130,7 +130,7 @@ describe('ApiExceptionFilter', () => {
       .expect(HttpStatus.CONFLICT);
 
     expect(response.body.message).toBe(
-      'A record with the provided unique value already exists.',
+      'Já existe um registro com o valor único informado.',
     );
     expect(response.text).not.toContain('secret@example.com');
   });
@@ -142,7 +142,7 @@ describe('ApiExceptionFilter', () => {
 
     expect(response.body).toMatchObject({
       code: 'INTERNAL_SERVER_ERROR',
-      message: 'Internal server error',
+      message: 'Erro interno do servidor.',
     });
     expect(response.text).not.toContain(
       'Database connection details must not reach clients',

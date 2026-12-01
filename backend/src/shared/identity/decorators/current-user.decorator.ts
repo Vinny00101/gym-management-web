@@ -17,7 +17,7 @@ export const CurrentUser = createParamDecorator(
     const user = request.user;
 
     if (!user) {
-      throw new UnauthorizedException('Authentication required');
+      throw new UnauthorizedException('Autenticação necessária.');
     }
 
     return property ? user[property] : user;

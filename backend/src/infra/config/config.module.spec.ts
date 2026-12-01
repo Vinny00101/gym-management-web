@@ -16,6 +16,8 @@ describe('config validation', () => {
 
     expect(error).toBeUndefined();
     expect(value.CACHE_TTL).toBe(300_000);
+    expect(value.CACHE_TTL_WORKOUT_PLAN).toBe(60_000);
+    expect(value.CACHE_TTL_INDICATORS).toBe(300_000);
   });
 
   it('aceita e valida URLs Redis', () => {
@@ -34,13 +36,17 @@ describe('config validation', () => {
     expect(error?.message).toContain('REDIS_URL');
   });
 
-  it('aceita CACHE_TTL explícito', () => {
+  it('aceita CACHE_TTL, CACHE_TTL_WORKOUT_PLAN e CACHE_TTL_INDICATORS explícitos', () => {
     const { error, value } = envValidationSchema.validate({
       ...validEnv,
       CACHE_TTL: 60_000,
+      CACHE_TTL_WORKOUT_PLAN: 30_000,
+      CACHE_TTL_INDICATORS: 120_000,
     });
 
     expect(error).toBeUndefined();
     expect(value.CACHE_TTL).toBe(60_000);
+    expect(value.CACHE_TTL_WORKOUT_PLAN).toBe(30_000);
+    expect(value.CACHE_TTL_INDICATORS).toBe(120_000);
   });
 });

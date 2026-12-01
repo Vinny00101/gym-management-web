@@ -28,7 +28,7 @@ export function createCacheOptions(
     logger?: ErrorLogger;
   } = {},
 ): CacheModuleOptions {
-  const ttl = configService.getOrThrow<number>('CACHE_TTL');
+  const ttl = configService.get<number>('CACHE_TTL') ?? 300_000;
   const environment = configService.get<string>('NODE_ENV');
   const redisUrl = configService.get<string>('REDIS_URL');
   const createRedisStore = dependencies.createRedisStore ?? createKeyv;
@@ -39,14 +39,14 @@ export function createCacheOptions(
   }
 
   if (!redisUrl) {
-    throw new Error('REDIS_URL is required when NODE_ENV is not "test"');
+    throw new Error('REDIS_URL é obrigatória quando NODE_ENV não é "test"');
   }
 
   const redisStore = createRedisStore(redisUrl);
   // Keyv lança se o store emitir `error` sem listener e derruba o processo.
   redisStore.on('error', (error: unknown) => {
     logger.error(
-      'Redis cache store error',
+      'Erro no store de cache Redis',
       error instanceof Error ? (error.stack ?? error.message) : String(error),
     );
   });

@@ -5,7 +5,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -15,6 +14,7 @@ import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedUser } from '../../shared/identity/auth.types.js';
 import { CurrentUser } from '../../shared/identity/decorators/current-user.decorator.js';
 import { Roles } from '../../shared/identity/decorators/roles.decorator.js';
+import { ParseIntParamPipe } from '../../shared/middleware/parse-int.pipe.js';
 import { AssignTrainerDto } from './dto/assign-trainer.dto.js';
 import { CreateMemberDto } from './dto/create-member.dto.js';
 import { ListMembersDto } from './dto/list-members.dto.js';
@@ -51,7 +51,7 @@ export class MembersController {
   @ApiOkResponse({ description: 'Dados de um membro.' })
   findOne(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIntParamPipe) id: number,
   ) {
     return this.membersService.findOne(user, id);
   }
@@ -60,7 +60,7 @@ export class MembersController {
   @Roles(Role.admin)
   @ApiOkResponse({ description: 'Dados pessoais do membro atualizados.' })
   update(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIntParamPipe) id: number,
     @Body() body: UpdateMemberDto,
   ) {
     return this.membersService.update(id, body);
@@ -70,7 +70,7 @@ export class MembersController {
   @Roles(Role.admin)
   @ApiOkResponse({ description: 'Situacao do membro atualizada.' })
   updateStatus(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIntParamPipe) id: number,
     @Body() body: UpdateMemberStatusDto,
   ) {
     return this.membersService.updateStatus(id, body);
@@ -80,7 +80,7 @@ export class MembersController {
   @Roles(Role.admin)
   @ApiOkResponse({ description: 'Instrutor responsavel vinculado ao membro.' })
   assignTrainer(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIntParamPipe) id: number,
     @Body() body: AssignTrainerDto,
   ) {
     return this.membersService.assignTrainer(id, body);

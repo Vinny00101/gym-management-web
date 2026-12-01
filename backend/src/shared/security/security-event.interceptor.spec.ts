@@ -26,7 +26,7 @@ describe('SecurityEventInterceptor', () => {
   beforeEach(() => warn.mockClear());
 
   it('registra um 403 lançado por um service', async () => {
-    const error = new ForbiddenException('Insufficient permissions');
+    const error = new ForbiddenException('Permissões insuficientes.');
     const handler: CallHandler = { handle: () => throwError(() => error) };
 
     await expect(firstValueFrom(interceptor.intercept(context, handler))).rejects.toBe(error);
@@ -44,7 +44,7 @@ describe('SecurityEventInterceptor', () => {
   });
 
   it('registra um 401 lançado por um service', async () => {
-    const error = new UnauthorizedException('Authentication required');
+    const error = new UnauthorizedException('Autenticação necessária.');
     const handler: CallHandler = { handle: () => throwError(() => error) };
 
     await expect(firstValueFrom(interceptor.intercept(context, handler))).rejects.toBe(error);

@@ -13,7 +13,10 @@ import { RolesGuard } from './guards/roles.guard.js';
 @Module({
   imports: [
     IdentityModule,
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }]),
+    ThrottlerModule.forRoot({
+      errorMessage: 'Muitas requisições. Tente novamente mais tarde.',
+      throttlers: [{ name: 'default', ttl: 60_000, limit: 100 }],
+    }),
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

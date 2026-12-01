@@ -13,6 +13,11 @@ import {
   PlanChangeAction,
   Role,
 } from '../../generated/prisma/enums.js';
+import type { ConfigService } from '@nestjs/config';
+import { createCache, type Cache } from 'cache-manager';
+import { KeyvCacheableMemory } from 'cacheable';
+import { Keyv } from 'keyv';
+import { currentPlanKey } from '../../infra/cache/cache-keys.js';
 import type { PrismaService } from '../../infra/database/prisma.service.js';
 import { ROLES_KEY } from '../../shared/identity/decorators/roles.decorator.js';
 import { OwnershipService } from '../../shared/identity/ownership.service.js';
@@ -965,5 +970,324 @@ describe('WorkoutPlanService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
 
     expect(prisma.planChangeEvent.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('WorkoutPlanService (cache)', () => {
+  const trainer = { id: 3, role: Role.trainer };
+  const otherTrainer = { id: 9, role: Role.trainer };
+  const member = {
+    id: 12,
+    name: 'Ana',
+    instructorId: 3,
+    activePlanId: 100 as number | null,
+    activePlanAssignedAt: new Date('2026-11-26T12:00:00.000Z'),
+  };
+  const otherMember = {
+    id: 13,
+    name: 'Bruno',
+    instructorId: 9,
+    activePlanId: 200 as number | null,
+    activePlanAssignedAt: new Date('2026-11-26T13:00:00.000Z'),
+  };
+
+  function makeMemoryCache(ttl = 60_000): Cache {
+    return createCache({
+      ttl,
+      stores: [
+        new Keyv({ store: new KeyvCacheableMemory({ ttl, lruSize: 500 }) }),
+      ],
+    });
+  }
+
+  function makeConfig(ttl = 60_000): ConfigService {
+    return {
+      get: (key: string) =>
+        key === 'CACHE_TTL_WORKOUT_PLAN' ? ttl : undefined,
+    } as unknown as ConfigService;
+  }
+
+  function makePrismaMock() {
+    const prisma = {
+      user: {
+        findUnique: vi.fn(),
+        findFirst: vi.fn(),
+        update: vi.fn(),
+      },
+      workoutPlan: {
+        create: vi.fn(),
+        findUnique: vi.fn(),
+        update: vi.fn(),
+      },
+      workoutDivision: {
+        count: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        deleteMany: vi.fn(),
+        findUnique: vi.fn(),
+      },
+      exercise: {
+        count: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        deleteMany: vi.fn(),
+      },
+      planChangeEvent: {
+        create: vi.fn(),
+      },
+      $transaction: vi.fn(async (callback: (tx: any) => unknown) =>
+        callback(prisma),
+      ),
+    };
+    return prisma;
+  }
+
+  const activePlan = {
+    id: 100,
+    name: 'Treino A',
+    objective: 'Hipertrofia',
+    trainerId: trainer.id,
+    memberId: member.id,
+    member,
+    divisions: [
+      {
+        id: 10,
+        planId: 100,
+        name: 'Peito',
+        type: DivisionType.muscleGroup,
+        order: 1,
+        exercises: [
+          {
+            id: 20,
+            divisionId: 10,
+            name: 'Supino',
+            sets: 4,
+            repetitions: 10,
+            notes: null,
+            order: 1,
+          },
+        ],
+      },
+    ],
+  };
+
+  it('faz hit na segunda leitura do mesmo membro com resposta idêntica', async () => {
+    const prisma = makePrismaMock();
+    prisma.user.findFirst.mockResolvedValue(member);
+    prisma.workoutPlan.findUnique.mockResolvedValue(activePlan);
+    const cache = makeMemoryCache();
+    const service = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+      cache,
+      makeConfig(30_000),
+    );
+
+    const first = await service.findCurrent(
+      { id: member.id, role: Role.member },
+      member.id,
+    );
+    const second = await service.findCurrent(
+      { id: member.id, role: Role.member },
+      member.id,
+    );
+
+    expect(second).toEqual(first);
+    expect(prisma.workoutPlan.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('verifica posse antes de ler do cache para membro e instrutor', async () => {
+    const prisma = makePrismaMock();
+    const cache = makeMemoryCache();
+    const getSpy = vi.spyOn(cache, 'get');
+    const service = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+      cache,
+      makeConfig(),
+    );
+
+    // Pre-popula chaves para ambos os usuários para garantir que o bloqueio
+    // acontece antes da leitura do cache.
+    await cache.set(
+      currentPlanKey(otherMember.id, Role.member, member.id),
+      { id: 999, name: 'Vazado', objective: '', assignedAt: null, divisions: [] },
+      60_000,
+    );
+    await cache.set(
+      currentPlanKey(otherTrainer.id, Role.trainer, member.id),
+      { id: 999, name: 'Vazado', objective: '', assignedAt: null, divisions: [] },
+      60_000,
+    );
+
+    prisma.user.findFirst.mockResolvedValue(member);
+
+    await expect(
+      service.findCurrent({ id: otherMember.id, role: Role.member }, member.id),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.findCurrent(otherTrainer, member.id),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(prisma.workoutPlan.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('separa cache do instrutor por memberId consultado', async () => {
+    const prisma = makePrismaMock();
+    const cache = makeMemoryCache();
+    const secondMember = { ...otherMember, id: 14, instructorId: trainer.id };
+    const secondPlan = {
+      ...activePlan,
+      id: 200,
+      name: 'Treino B',
+      memberId: 14,
+      member: secondMember,
+    };
+
+    prisma.user.findFirst
+      .mockResolvedValueOnce(member)
+      .mockResolvedValueOnce(secondMember);
+    prisma.workoutPlan.findUnique
+      .mockResolvedValueOnce(activePlan)
+      .mockResolvedValueOnce(secondPlan);
+
+    const service = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+      cache,
+      makeConfig(),
+    );
+
+    const first = await service.findCurrent(trainer, member.id);
+    const second = await service.findCurrent(trainer, secondMember.id);
+
+    expect(first.name).toBe('Treino A');
+    expect(second.name).toBe('Treino B');
+  });
+
+  it('invalida membro e instrutor após assign, update, addDivision e addExercise', async () => {
+    const prisma = makePrismaMock();
+    const cache = makeMemoryCache();
+    const service = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+      cache,
+      makeConfig(),
+    );
+
+    const memberKey = currentPlanKey(member.id, Role.member, member.id);
+    const trainerKey = currentPlanKey(trainer.id, Role.trainer, member.id);
+    const seedCache = async () => {
+      await cache.set(memberKey, { id: 100 }, 60_000);
+      await cache.set(trainerKey, { id: 100 }, 60_000);
+    };
+
+    // 1. assign (quando muda activePlanId)
+    await seedCache();
+    prisma.workoutPlan.findUnique.mockResolvedValue({
+      id: 101,
+      trainerId: trainer.id,
+      memberId: member.id,
+    });
+    prisma.user.findUnique.mockResolvedValue({
+      ...member,
+      activePlanId: 100,
+    });
+    await service.assign(trainer, 101, { memberId: member.id });
+    expect(await cache.get(memberKey)).toBeUndefined();
+    expect(await cache.get(trainerKey)).toBeUndefined();
+
+    // 2. update
+    await seedCache();
+    prisma.workoutPlan.findUnique.mockResolvedValue(activePlan);
+    await service.update(trainer, 100, { name: 'Treino A editado' });
+    expect(await cache.get(memberKey)).toBeUndefined();
+    expect(await cache.get(trainerKey)).toBeUndefined();
+
+    // 3. addDivision
+    await seedCache();
+    prisma.workoutPlan.findUnique.mockResolvedValue({
+      id: 100,
+      member: { id: member.id, instructorId: trainer.id },
+    });
+    prisma.workoutDivision.count.mockResolvedValue(1);
+    prisma.workoutDivision.create.mockResolvedValue({
+      id: 11,
+      planId: 100,
+      name: 'Costas',
+      type: DivisionType.muscleGroup,
+      order: 2,
+    });
+    await service.addDivision(trainer, 100, {
+      name: 'Costas',
+      type: DivisionType.muscleGroup,
+    });
+    expect(await cache.get(memberKey)).toBeUndefined();
+    expect(await cache.get(trainerKey)).toBeUndefined();
+
+    // 4. addExercise
+    await seedCache();
+    prisma.workoutDivision.findUnique.mockResolvedValue({
+      id: 10,
+      planId: 100,
+    });
+    prisma.exercise.count.mockResolvedValue(1);
+    prisma.exercise.create.mockResolvedValue({
+      id: 21,
+      divisionId: 10,
+      name: 'Crucifixo',
+      sets: 3,
+      repetitions: 12,
+      notes: null,
+      order: 2,
+    });
+    await service.addExercise(trainer, 100, 10, {
+      name: 'Crucifixo',
+      sets: 3,
+      repetitions: 12,
+    });
+    expect(await cache.get(memberKey)).toBeUndefined();
+    expect(await cache.get(trainerKey)).toBeUndefined();
+  });
+
+  it('continua funcionando com fallback para o banco quando Redis falha ou está ausente', async () => {
+    const prisma = makePrismaMock();
+    prisma.user.findFirst.mockResolvedValue(member);
+    prisma.workoutPlan.findUnique.mockResolvedValue(activePlan);
+
+    const failingCache = {
+      get: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+      set: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+      del: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')),
+    } as unknown as Cache;
+
+    const serviceWithBrokenRedis = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+      failingCache,
+      makeConfig(),
+    );
+
+    const result = await serviceWithBrokenRedis.findCurrent(
+      { id: member.id, role: Role.member },
+      member.id,
+    );
+    expect(result.id).toBe(100);
+    expect(prisma.workoutPlan.findUnique).toHaveBeenCalledTimes(1);
+
+    await expect(
+      serviceWithBrokenRedis.update(trainer, 100, { name: 'Novo nome' }),
+    ).resolves.toBeDefined();
+
+    const serviceWithoutCache = new WorkoutPlanService(
+      prisma as unknown as PrismaService,
+      new OwnershipService(),
+    );
+    const resultWithoutCache = await serviceWithoutCache.findCurrent(
+      { id: member.id, role: Role.member },
+      member.id,
+    );
+    expect(resultWithoutCache.id).toBe(100);
   });
 });

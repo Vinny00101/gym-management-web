@@ -27,7 +27,7 @@ export class StaffService {
     });
 
     if (existing) {
-      throw new ConflictException('Email already exists');
+      throw new ConflictException('Já existe um usuário com este e-mail.');
     }
 
     const passwordHash = await this.passwords.hash(body.password);

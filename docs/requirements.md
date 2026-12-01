@@ -72,9 +72,9 @@ Os requisitos se dividem em três tabelas: funcionais (RF), não funcionais (RNF
 | RNF10 | Logging (ASVS V16) | Todas as requisições são registradas com request id, método, rota, status e tempo de resposta; falhas de login e acessos negados são registrados como eventos de segurança | 2.1, 2.4 |
 | RNF11 | Desempenho (cache) | O treino atual do membro fica em cache compartilhado (Redis), invalidado quando o plano é editado; os indicadores do admin usam cache com TTL (proposta: 5 minutos) | 2.5 |
 | RNF12 | Desempenho (banco) | A tabela de check-ins tem índices em membro e data, e os relatórios são calculados com agregações no banco | 2.5 |
-| RNF13 | Escalabilidade | A API roda em pelo menos duas instâncias atrás de um proxy reverso NGINX que distribui as requisições | 2.6 |
+| RNF13 | Escalabilidade | A API roda em pelo menos duas instâncias (pods) orquestradas pelo Kubernetes, atrás do Traefik como proxy reverso que distribui as requisições, sem afinidade de sessão | 2.6 |
 | RNF14 | Escalabilidade | A API é stateless: nenhuma instância guarda sessão em memória, para que qualquer uma atenda qualquer requisição | 2.6 |
-| RNF15 | Deploy | O ambiente sobe com Docker Compose (API, banco, Redis e NGINX), e um pipeline de CI no GitHub Actions roda os testes e o build | 2.7 |
+| RNF15 | Deploy | O desenvolvimento usa Docker Compose (Postgres e Redis) e a produção é orquestrada por Kubernetes (Traefik, API com duas réplicas, Postgres e Redis); um pipeline de CI no GitHub Actions roda testes, build e valida os manifests | 2.7 |
 | RNF16 | Documentação | O repositório tem README com instruções de execução local e a documentação dos endpoints | 2.8, 2.9 |
 
 ### Requisitos de domínio

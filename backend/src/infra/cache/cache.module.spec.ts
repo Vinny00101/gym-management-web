@@ -39,7 +39,7 @@ describe('CacheModule options', () => {
     const handler = on.mock.calls[0][1] as (error: Error) => void;
     handler(new Error('connection lost'));
     expect(logger.error).toHaveBeenCalledWith(
-      'Redis cache store error',
+      'Erro no store de cache Redis',
       expect.stringContaining('connection lost'),
     );
   });
@@ -47,6 +47,6 @@ describe('CacheModule options', () => {
   it('falha no bootstrap sem REDIS_URL fora de testes', () => {
     expect(() =>
       createCacheOptions(config({ NODE_ENV: 'development', CACHE_TTL: 1 })),
-    ).toThrow('REDIS_URL is required');
+    ).toThrow('REDIS_URL é obrigatória');
   });
 });

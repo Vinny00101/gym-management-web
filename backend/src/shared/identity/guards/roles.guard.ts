@@ -40,12 +40,12 @@ export class RolesGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     if (!request.user) {
       this.securityEvents.accessDenied(request, 'missing_user');
-      throw new UnauthorizedException('Authentication required');
+      throw new UnauthorizedException('Autenticação necessária.');
     }
 
     if (!requiredRoles.includes(request.user.role)) {
       this.securityEvents.accessDenied(request, `role:${request.user.role}`);
-      throw new ForbiddenException('Insufficient permissions');
+      throw new ForbiddenException('Permissões insuficientes.');
     }
 
     return true;
