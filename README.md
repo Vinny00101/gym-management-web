@@ -76,16 +76,7 @@ npm run dev
 
 Abre em `http://localhost:5173`. O Vite encaminha `/api` para a API local; para usar outro endereço, defina `API_PROXY_TARGET`.
 
-### Listagem da equipe
-
-Administradores podem consultar administradores e instrutores cadastrados:
-
-```http
-GET /api/v1/staff
-Authorization: Bearer <access-token>
-```
-
-A resposta é uma lista ordenada por nome, com `id`, `name`, `email`, `role` e `status` de cada pessoa.
+**Comandos do backend**, executados em `backend/`:
 
 | Comando | O que faz |
 | --- | --- |
