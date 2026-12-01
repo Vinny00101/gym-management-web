@@ -39,7 +39,7 @@ export class JwtAuthGuard implements CanActivate {
 
     if (!token) {
       this.deny(request, 'missing_token');
-      throw new UnauthorizedException('Authentication required');
+      throw new UnauthorizedException('Autenticação necessária.');
     }
 
     let payload: AccessTokenPayload;
@@ -49,7 +49,7 @@ export class JwtAuthGuard implements CanActivate {
       });
     } catch {
       this.deny(request, 'invalid_token');
-      throw new UnauthorizedException('Authentication required');
+      throw new UnauthorizedException('Autenticação necessária.');
     }
 
     if (
@@ -57,7 +57,7 @@ export class JwtAuthGuard implements CanActivate {
       !Object.values(Role).includes(payload.role)
     ) {
       this.deny(request, 'invalid_payload');
-      throw new UnauthorizedException('Authentication required');
+      throw new UnauthorizedException('Autenticação necessária.');
     }
 
     // O papel e a situação vêm do banco: uma promoção, rebaixamento ou
@@ -69,7 +69,7 @@ export class JwtAuthGuard implements CanActivate {
 
     if (!user || user.status !== UserStatus.active) {
       this.deny(request, 'inactive_user');
-      throw new UnauthorizedException('Authentication required');
+      throw new UnauthorizedException('Autenticação necessária.');
     }
 
     request.user = { id: user.id, role: user.role };

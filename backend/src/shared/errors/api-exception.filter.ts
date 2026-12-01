@@ -45,7 +45,9 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const apiError = this.getApiError(exception, requestId);
     if (apiError.status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       const error =
-        exception instanceof Error ? exception : new Error('Unknown exception');
+        exception instanceof Error
+          ? exception
+          : new Error('Exceção desconhecida');
       this.logger.error(error.message, error.stack);
     }
 
@@ -64,7 +66,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
         status: HttpStatus.CONFLICT,
         body: {
           code: 'CONFLICT',
-          message: 'A record with the provided unique value already exists.',
+          message: 'Já existe um registro com o valor único informado.',
           requestId,
         },
       };
@@ -77,7 +79,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
           status,
           body: {
             code: 'INTERNAL_SERVER_ERROR',
-            message: 'Internal server error',
+            message: 'Erro interno do servidor.',
             requestId,
           },
         };
@@ -101,7 +103,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
         body: {
           code: ERROR_CODES[status] ?? 'HTTP_ERROR',
           message: details
-            ? 'Validation failed'
+            ? 'Falha na validação.'
             : typeof responseMessage === 'string'
               ? responseMessage
               : exception.message,
@@ -115,7 +117,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       status: HttpStatus.INTERNAL_SERVER_ERROR,
       body: {
         code: 'INTERNAL_SERVER_ERROR',
-        message: 'Internal server error',
+        message: 'Erro interno do servidor.',
         requestId,
       },
     };

@@ -12,7 +12,7 @@ O sistema tem três papéis, cada um com acesso apenas ao que lhe cabe:
 - **trainer** (instrutor): cria e atribui planos de treino e acompanha a frequência dos membros associados a ele;
 - **member** (membro): consulta o próprio treino, faz check-in e vê o próprio histórico.
 
-Além das regras de negócio, o projeto foca em requisitos de qualidade: pipeline de middlewares, formato padronizado de erros, segurança baseada no OWASP ASVS (hash de senha, JWT de curta duração, controle de acesso por papel e por posse do recurso), cache com Redis, múltiplas instâncias atrás de NGINX e deploy com Docker Compose e GitHub Actions.
+Além das regras de negócio, o projeto foca em requisitos de qualidade: pipeline de middlewares, formato padronizado de erros, segurança baseada no OWASP ASVS (hash de senha, JWT de curta duração, controle de acesso por papel e por posse do recurso), cache com Redis, múltiplas instâncias no Kubernetes atrás do Traefik, Docker Compose no desenvolvimento e CI com GitHub Actions.
 
 ## Stack
 
@@ -26,6 +26,7 @@ Além das regras de negócio, o projeto foca em requisitos de qualidade: pipelin
 | Segurança | `helmet` e `@nestjs/throttler` |
 | Logs | `nestjs-pino` com request id |
 | Testes | Vitest + supertest |
+| Orquestração | Kubernetes com Traefik (Ingress controller) |
 | Frontend | Vue 3, Vite, TypeScript, Pinia, Vue Router e Axios |
 
 O backend usa ESM: imports relativos terminam em `.js`. O código vive em `modules/` (domínios), `infra/` (infraestrutura) e `shared/` (regras comuns); as rotas ficam em `/api/v1`.
@@ -76,6 +77,7 @@ API em `http://localhost:3000`, Swagger em `/api/docs` e health check em `/api/h
 
 - Access token de 15 min em memória; refresh token em cookie `httpOnly`, com apenas o hash no banco.
 - Rotas em `/api/v1`; health check em `/api/health` e Swagger em `/api/docs`.
+- Desenvolvimento com Docker Compose; produção em Kubernetes com Traefik e duas réplicas da API, sem afinidade de sessão.
 - Primeiro administrador criado por `npm run prisma:seed`, com credenciais do `.env`.
 - Erros e logs seguem um formato único, com request id.
 

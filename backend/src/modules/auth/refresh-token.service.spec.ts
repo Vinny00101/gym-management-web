@@ -17,7 +17,7 @@ describe('parseDurationToMs', () => {
   });
 
   it('rejeita formato inválido', () => {
-    expect(() => parseDurationToMs('tomorrow')).toThrow('Invalid duration');
+    expect(() => parseDurationToMs('tomorrow')).toThrow('Duração inválida');
   });
 });
 
