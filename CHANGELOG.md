@@ -1,5 +1,63 @@
 # Changelog
 
+## [1.0.0] - 2026-12-01
+
+Primeira versão estável: relatórios, cache, histórico e compartilhamento de planos, painel web, deploy e CI (RF15–RF19, RNF11, RNF13–RNF15, RD04 e RD12).
+
+### Mudanças incompatíveis
+
+- `POST /api/v1/workout-plans` não aceita mais `memberId`: o plano é criado sem membros e atribuído em `POST /api/v1/workout-plans/:planId/assign`
+- `npm run prisma:seed` e `prisma/seed.mjs` removidos; o administrador é criado por `npm run admin:create` ou automaticamente no deploy
+
+### Relatórios
+
+- Frequência diária e mensal (RF15, #61)
+- Membros ativos sem check-in recente, com posse por instrutor (RF16/RD04, #62)
+- Horários de pico em faixas de uma hora (RF17/RD12, #63)
+
+### Planos de treino e equipe
+
+- Histórico de alterações do plano, gravado na mesma transação da mudança (RF18, #64)
+- Listagem e consulta de planos, com busca e paginação (RF19)
+- Plano compartilhado: um mesmo plano pode ser o treino atual de vários membros
+- Listagem da equipe em `GET /api/v1/staff`
+
+### Cache
+
+- Treino atual do membro no Redis, com verificação de posse e invalidação nas alterações (RNF11, #65)
+- Indicadores dos relatórios no Redis, com TTL configurável (RNF11, #66)
+
+### Frontend
+
+- Painel em Vue 3 com telas e navegação por papel (admin, instrutor e membro)
+- Login, membros, equipe, planos de treino, check-ins, relatórios, treino atual e perfil
+
+### Deploy
+
+- Compose de produção com NGINX, duas réplicas da API, Postgres e Redis persistentes (RNF13/RNF14/RNF15, #67)
+- Dockerfile multi-stage, com imagens separadas para API e `migrate`, sem root
+- NGINX com balanceamento round-robin e nova tentativa em outra réplica quando a conexão falha
+- Migrations e primeiro administrador executados pelo serviço `migrate`, antes da API
+
+### CI
+
+- Pipeline no GitHub Actions: lint, testes unitários, build, e2e e smoke test com o Compose de produção (RNF15, #68)
+- Imagens da API e do `migrate` publicadas no GitHub Packages, na `main` e em tags `v*.*.*`
+
+### Segurança
+
+- Swagger desligado em produção e `/api/health` bloqueado para acesso externo
+- `X-Request-Id` e `X-Forwarded-For` definidos pelo NGINX, descartando os valores enviados pelo cliente
+- Variáveis `ADMIN_*` entregues apenas ao `migrate`; a API não depende mais delas para iniciar
+- E-mail do administrador normalizado e senha de 8 a 128 caracteres na criação
+
+### Correções e documentação
+
+- Health check passa a usar o `TerminusModule`
+- Mensagens de erro e de validação da API padronizadas em português
+- Testes não dependem mais de um `.env` local
+- README e arquitetura atualizados com a estrutura e o deploy atuais
+
 ## [0.2.0] - 2026-11-27
 
 Treinos e check-ins da Parte 2, construídos sobre a arquitetura reorganizada do backend (RF08–RF14, RD02, RD03, RD06–RD08 e RD11).
