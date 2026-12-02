@@ -37,7 +37,7 @@ O backend usa ESM: imports relativos terminam em `.js`. O código vive em `modul
 backend/    API NestJS + Prisma
 frontend/   Vue 3 + Vite
 docs/       requisitos, arquitetura e padrões
-docker/     Compose de desenvolvimento, deploy e configuração do NGINX
+docker/     Compose de desenvolvimento e deploy, configuração do NGINX (nginx/) e scripts (scripts/)
 ```
 
 ## Como rodar
@@ -87,7 +87,7 @@ Abre em `http://localhost:5173`. O Vite encaminha `/api` para a API local; para 
 
 ## Deploy de produção
 
-O deploy usa `docker/docker-compose.prod.yml`: NGINX na porta 80, duas réplicas da API, Postgres e Redis em volumes nomeados. O NGINX distribui `/api` entre as réplicas e não usa afinidade de sessão; refresh tokens ficam no Postgres e o cache no Redis.
+O deploy usa `docker/docker-compose.prod.yml`: NGINX na porta 80, painel web, duas réplicas da API, Postgres e Redis em volumes nomeados. O NGINX serve o painel em `/` e distribui `/api` entre as réplicas, na mesma origem; não há afinidade de sessão: refresh tokens ficam no Postgres e o cache no Redis.
 
 Pré-requisitos: Docker com Compose v2 e a porta 80 livre (ou outra, definida em `HTTP_PORT`).
 
@@ -97,13 +97,13 @@ Pré-requisitos: Docker com Compose v2 e a porta 80 livre (ou outra, definida em
    cp .env.example .env
    ```
 
-2. Baixe as imagens da API, publicadas pela CI no GitHub Packages:
+2. Baixe as imagens da API, do `migrate` e do painel, publicadas pela CI no GitHub Packages:
 
    ```bash
    docker compose --env-file .env -f docker/docker-compose.prod.yml pull
    ```
 
-3. Suba o ambiente. O serviço `migrate` aplica as migrations e cria o primeiro administrador com os `ADMIN_*` do `.env`, antes de a API iniciar:
+3. Suba o ambiente. O serviço `migrate` aplica as migrations e cria o primeiro administrador com os `ADMIN_*` do `.env`, antes de a API iniciar; o serviço `frontend` copia o build do painel para o volume servido pelo NGINX e encerra:
 
    ```bash
    docker compose --env-file .env -f docker/docker-compose.prod.yml up -d
@@ -119,7 +119,50 @@ Se já existir um administrador, nada é alterado: mudar `ADMIN_PASSWORD` depois
 
 Para usar ou voltar a uma versão específica, defina `IMAGE_TAG` no `.env` (por exemplo, `sha-abc1234` ou `1.2.3`) e repita o `pull` e o `up`.
 
-Acesse por `localhost`: o cookie do refresh token é `Secure` e, sem HTTPS, os navegadores só o aceitam nesse endereço (o Safari, nem nele). Quando o frontend estiver pronto, o mesmo NGINX serve os arquivos estáticos em `/`.
+Acesse por `localhost`: o cookie do refresh token é `Secure` e, sem HTTPS, os navegadores só o aceitam nesse endereço (o Safari, nem nele). Fora do `localhost`, use HTTPS.
+
+### Servidor com domínio e HTTPS
+
+Num servidor com domínio próprio, `docker/docker-compose.https.yml` entra por cima do Compose de produção: o NGINX passa a atender em HTTPS com certificado do Let's Encrypt (`docker/nginx/nginx-https.conf`), a porta 80 só redireciona para HTTPS e o serviço `certbot` renova o certificado sozinho. Painel e API continuam no mesmo domínio.
+
+Pré-requisitos: o registro A do domínio apontando para o IP do servidor e as portas 80 e 443 liberadas. Com `DOMAIN` e `LETSENCRYPT_EMAIL` no `.env`, o `docker/scripts/deploy.sh` emite o primeiro certificado sozinho. Para emitir à mão (`--staging` gera um certificado de teste, sem gastar o limite de emissões do Let's Encrypt):
+
+```bash
+sh docker/scripts/init-cert.sh --staging
+sh docker/scripts/init-cert.sh
+```
+
+### Deploy contínuo
+
+Depois da publicação das imagens, o job de deploy da CI copia por SSH só a pasta `docker/` (Compose, NGINX e scripts) para `~/gym-management` no servidor e roda `docker/scripts/deploy.sh` com a tag `sha-<commit>`. O script baixa as imagens, sobe o ambiente (com HTTPS se houver `DOMAIN` no `.env`) e espera o NGINX ficar saudável. O `.env` e os volumes ficam só no servidor; nenhum código é clonado lá.
+
+Configuração única do servidor (Ubuntu):
+
+1. Instale o Docker e libere o usuário:
+
+   ```bash
+   sudo apt update && sudo apt install -y docker.io docker-compose-v2
+   sudo usermod -aG docker "$USER"
+   ```
+
+2. Crie `~/gym-management/.env` com as variáveis de produção: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `JWT_SECRET` (gere com `openssl rand -hex 32`), `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DOMAIN` e `LETSENCRYPT_EMAIL`. As demais têm padrão no Compose.
+
+3. Gere um par de chaves só para o deploy (fora do servidor) e autorize a pública no servidor, em `~/.ssh/authorized_keys`:
+
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C github-actions-deploy -f gym-deploy
+   ```
+
+4. Em **Settings > Environments**, crie o environment `production` com os segredos:
+
+   | Segredo | Valor |
+   |---|---|
+   | `DEPLOY_HOST` | IP ou domínio do servidor |
+   | `DEPLOY_USER` | usuário do SSH (`ubuntu` na AWS) |
+   | `DEPLOY_SSH_KEY` | conteúdo da chave privada `gym-deploy` |
+   | `DEPLOY_KNOWN_HOSTS` | saída de `ssh-keyscan -t ed25519 <IP do servidor>` |
+
+5. Libere a porta 22 para os runners do GitHub, cujos IPs mudam a cada execução. O acesso continua só por chave.
 
 ## CI
 
@@ -127,8 +170,9 @@ O workflow `.github/workflows/ci.yml` roda em PRs e na `main`, e cada etapa depe
 
 1. Validação do Compose, lint, testes unitários e build.
 2. Testes e2e.
-3. Build das imagens e smoke test com o Compose de produção.
+3. Build das imagens (API, `migrate` e painel) e smoke test com o Compose de produção.
 4. Publicação no GitHub Packages, apenas na `main` e em tags `v*.*.*`.
+5. Deploy no servidor por SSH, apenas na `main`.
 
 A `main` publica `latest` e `sha-<commit>`; uma tag `v1.2.3` publica `1.2.3` e `sha-<commit>`.
 
@@ -138,7 +182,7 @@ A `main` publica `latest` e `sha-<commit>`; uma tag `v1.2.3` publica `1.2.3` e `
 - Rotas em `/api/v1`; health check em `/api/health` e Swagger em `/api/docs`.
 - Primeiro administrador criado pelo script `src/scripts/create-admin.ts`: automático no deploy e `npm run admin:create` em desenvolvimento.
 - Erros e logs seguem um formato único, com request id.
-- Deploy com Docker Compose: NGINX na borda (proxy reverso e load balancer), API em duas réplicas, Postgres e Redis. Quando o frontend estiver pronto, o mesmo NGINX serve o conteúdo estático.
+- Deploy com Docker Compose: NGINX na borda (proxy reverso, load balancer e arquivos do painel), API em duas réplicas, Postgres e Redis; HTTPS com Let's Encrypt num Compose adicional.
 
 A arquitetura e a pipeline de requisições estão em [docs/architecture.md](docs/architecture.md) e [docs/requirements.md](docs/requirements.md).
 

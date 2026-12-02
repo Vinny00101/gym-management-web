@@ -1,0 +1,16 @@
+# Dependências e artefatos gerados (recriados no build)
+node_modules
+dist
+**/*.tsbuildinfo
+**/*.log
+
+# Segredos
+**/.env
+**/.env.*
+
+# Controle de versão, editor, docs e o próprio Docker
+.git
+.vscode
+*.md
+Dockerfile
+.dockerignore
