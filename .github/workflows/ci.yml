@@ -1,7 +1,8 @@
 name: CI
 
-# Ordem: qualidade -> e2e -> imagens (build + smoke test) -> publicação.
-# Cada etapa só roda se a anterior passar. PRs param antes da publicação.
+# Ordem: qualidade -> e2e -> imagens (build + smoke test) -> publicação -> deploy.
+# Cada etapa só roda se a anterior passar. PRs param antes da publicação, e só a
+# main vai para o servidor.
 on:
   pull_request:
     branches: [main]
@@ -22,6 +23,7 @@ env:
   # O GHCR só aceita nomes em minúsculas.
   API_IMAGE: ghcr.io/vinny00101/gym-management-api
   MIGRATE_IMAGE: ghcr.io/vinny00101/gym-management-api-migrate
+  WEB_IMAGE: ghcr.io/vinny00101/gym-management-web
 
 jobs:
   quality:
@@ -46,7 +48,9 @@ jobs:
           cp .env.example .env
           docker compose --env-file .env -f docker/docker-compose.dev.yml config --quiet
           docker compose --env-file .env -f docker/docker-compose.prod.yml config --quiet
+          docker compose --env-file .env -f docker/docker-compose.prod.yml -f docker/docker-compose.https.yml config --quiet
           rm .env
+          for script in docker/scripts/*.sh; do sh -n "$script"; done
       # O postinstall executa o prisma generate.
       - run: npm ci
       - run: npm run lint
@@ -116,6 +120,16 @@ jobs:
           tags: ${{ env.MIGRATE_IMAGE }}:ci
           cache-from: type=gha,scope=migrate
           cache-to: type=gha,scope=migrate,mode=max
+      # O build do frontend roda o type-check do Vue antes do vite build.
+      - name: Build do frontend
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          target: production
+          load: true
+          tags: ${{ env.WEB_IMAGE }}:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
 
       - name: Prepara o .env
         run: |
@@ -149,6 +163,9 @@ jobs:
           expect 401 'rota protegida sem token' $base/api/v1/members
           expect 404 'health bloqueado' $base/api/health
           expect 404 'docs desligado' $base/api/docs
+          expect 200 'frontend' $base/
+          # Rota da SPA: o NGINX devolve o index.html para o Vue Router.
+          expect 200 'rota do frontend' $base/membros
 
           email=$(grep '^ADMIN_EMAIL=' .env | cut -d= -f2- | tr -d '\r')
           password=$(grep '^ADMIN_PASSWORD=' .env | cut -d= -f2- | tr -d '\r')
@@ -180,12 +197,18 @@ jobs:
     strategy:
       matrix:
         include:
-          - target: production
+          - context: backend
+            target: production
             image: gym-management-api
             scope: api
-          - target: migrate
+          - context: backend
+            target: migrate
             image: gym-management-api-migrate
             scope: migrate
+          - context: frontend
+            target: production
+            image: gym-management-web
+            scope: web
     steps:
       - uses: actions/checkout@v7
         with:
@@ -209,9 +232,60 @@ jobs:
       # Reaproveita as camadas testadas no job anterior.
       - uses: docker/build-push-action@v7
         with:
-          context: backend
+          context: ${{ matrix.context }}
           target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.scope }}
+
+  # Envia só os arquivos de deploy (compose, NGINX e scripts) e sobe as imagens deste
+  # commit. O .env e os volumes ficam no servidor e não são tocados.
+  deploy:
+    name: 5. Deploy no servidor
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Segredos DEPLOY_* ficam no environment "production" do repositório.
+    environment: production
+    # Um deploy por vez, sem cancelar o que estiver em andamento.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DEPLOY_PATH: gym-management
+      TARGET: ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # known_hosts fixo: a conexão falha se a chave do servidor mudar.
+      - name: Configura o SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      # Troca a pasta docker/ inteira, para não sobrar arquivo removido do repositório.
+      - name: Copia os arquivos de deploy
+        run: |
+          tar -czf - docker/docker-compose.prod.yml docker/docker-compose.https.yml docker/nginx docker/scripts \
+            | ssh "$TARGET" "set -e; cd ~; mkdir -p $DEPLOY_PATH; cd $DEPLOY_PATH; rm -rf docker.new; mkdir docker.new; tar -xzf - -C docker.new --strip-components=1; rm -rf docker; mv docker.new docker"
+      # O token do job só vale durante a execução; o login é desfeito no fim.
+      - name: Atualiza o ambiente
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="sha-${GITHUB_SHA::7}"
+          printf '%s' "$GHCR_TOKEN" | ssh "$TARGET" \
+            "set -e; cd ~/$DEPLOY_PATH; docker login ghcr.io -u $GITHUB_ACTOR --password-stdin >/dev/null; trap 'docker logout ghcr.io >/dev/null' EXIT; IMAGE_TAG=$tag sh docker/scripts/deploy.sh"
+      - name: Remove a chave do runner
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519

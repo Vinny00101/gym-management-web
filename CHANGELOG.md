@@ -1,5 +1,18 @@
 # Changelog
 
+## [Não lançado]
+
+### Deploy
+
+- Painel web publicado como imagem `gym-management-web` e servido pelo NGINX em `/`, na mesma origem da API
+- HTTPS com Let's Encrypt em `docker/docker-compose.https.yml`: a porta 80 só redireciona, com HSTS e renovação automática pelo `certbot`
+- Configuração do NGINX em `docker/nginx/` e scripts em `docker/scripts/`
+- Deploy contínuo: a `main` envia por SSH só a pasta `docker/` ao servidor e sobe as imagens do commit com `docker/scripts/deploy.sh`
+
+### CI
+
+- Build e publicação da imagem do painel; o smoke test confere `/` e uma rota da SPA
+
 ## [1.0.0] - 2026-12-01
 
 Primeira versão estável: relatórios, cache, histórico e compartilhamento de planos, painel web, deploy e CI (RF15–RF19, RNF11, RNF13–RNF15, RD04 e RD12).

@@ -19,8 +19,10 @@ Este documento apresenta a arquitetura atual do projeto.
 │   └── src/                       # código do painel
 ├── docker/
 │   ├── docker-compose.dev.yml     # Postgres e Redis para desenvolvimento
-│   ├── docker-compose.prod.yml    # NGINX, API, migrate, Postgres e Redis
-│   └── nginx.conf                 # proxy reverso e balanceamento
+│   ├── docker-compose.prod.yml    # NGINX, painel, API, migrate, Postgres e Redis
+│   ├── docker-compose.https.yml   # HTTPS com Let's Encrypt e renovação (certbot)
+│   ├── nginx/                     # configuração do NGINX, em HTTP e em HTTPS
+│   └── scripts/                   # deploy, emissão do certificado e recarga do NGINX
 ├── docs/                          # requisitos, arquitetura e padrões
 └── .env.example                   # variáveis do backend e do Compose
 ```
@@ -97,6 +99,10 @@ frontend/src/
 
 O deploy usa Docker Compose, sem orquestração Kubernetes. A borda fica com o NGINX, responsável por roteamento e balanceamento de carga entre as réplicas da API. A API roda em duas instâncias stateless, com Postgres e Redis em volumes nomeados.
 
-O compose de deploy fica em `docker/docker-compose.prod.yml`, ao lado do compose de desenvolvimento, e a configuração do NGINX em `docker/nginx.conf`. O serviço `migrate` aplica as migrations do Prisma e cria o primeiro administrador antes de liberar as réplicas; as variáveis `ADMIN_*` só chegam a ele. O NGINX atende em HTTP, distribui as requisições em round-robin, reconsulta o DNS do Docker para acompanhar as réplicas e tenta a próxima quando uma não responde. As imagens da API e do `migrate` vêm do GitHub Packages (GHCR), publicadas pela CI depois dos testes e do smoke test. Não há afinidade de sessão: refresh tokens ficam no Postgres e o cache no Redis.
+O compose de deploy fica em `docker/docker-compose.prod.yml`, ao lado do compose de desenvolvimento, e a configuração do NGINX em `docker/nginx/`. O serviço `migrate` aplica as migrations do Prisma e cria o primeiro administrador antes de liberar as réplicas; as variáveis `ADMIN_*` só chegam a ele. O NGINX atende em HTTP, distribui as requisições em round-robin, reconsulta o DNS do Docker para acompanhar as réplicas e tenta a próxima quando uma não responde. As imagens da API, do `migrate` e do painel vêm do GitHub Packages (GHCR), publicadas pela CI depois dos testes e do smoke test. Não há afinidade de sessão: refresh tokens ficam no Postgres e o cache no Redis.
 
-Quando o frontend estiver pronto, o mesmo NGINX serve os arquivos estáticos em `/` e continua encaminhando `/api` para a API, na mesma origem e sem CORS.
+O mesmo NGINX serve o painel em `/` e encaminha `/api` para a API, na mesma origem e sem CORS. A imagem do painel só contém o build do Vue: a cada deploy, o serviço `frontend` o copia para um volume montado no NGINX e encerra, como o `migrate`.
+
+Num servidor com domínio, `docker/docker-compose.https.yml` troca a configuração do NGINX pela versão com HTTPS (Let's Encrypt), em que a porta 80 só redireciona e atende o desafio de validação. O primeiro certificado é emitido por `docker/scripts/init-cert.sh`; o serviço `certbot` renova e o NGINX recarrega a configuração a cada 12 horas.
+
+Na `main`, depois da publicação das imagens, a CI envia por SSH só a pasta `docker/` ao servidor e executa `docker/scripts/deploy.sh` com a tag do commit. O `.env` e os volumes ficam apenas no servidor.
