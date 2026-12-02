@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não lançado]
+## [1.1.0] - 2026-12-02
 
 ### Deploy
 
